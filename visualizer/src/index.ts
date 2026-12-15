@@ -21,6 +21,22 @@ import {
   type FormattedLabel,
 } from './labelEngine';
 import {
+  createBarnesHut2DEngine,
+  type BarnesHut2DEngine,
+  type BarnesHut2DParams,
+} from './layout/barnesHut2D';
+import {
+  ForceLayoutController,
+  buildForceLayoutWorkerSource,
+  type ForceLayoutCallbacks,
+  type ForceLayoutUpdate,
+} from './layout/forceLayoutWorker';
+import {
+  SpatialGrid2D,
+  pointToSegmentDistSq,
+  type LinkGeometryRef,
+} from './layout/spatialIndex';
+import {
   OverlayLabelLayer,
   multiplyMat4ColumnMajor,
   projectWorld3DToScreen,
@@ -32,6 +48,12 @@ import {
   type ProjectedPoint,
 } from './overlayLabels';
 import { computePhysicsPreset, type GraphSizeTier, type PhysicsPreset } from './physicsPresets';
+import {
+  WebGL2DRenderer,
+  parseCssColorToRgba,
+  type ThreeModuleLike,
+  type WebGL2DRendererCallbacks,
+} from './renderers/WebGL2DRenderer';
 import {
   DARK_THEME_TOKENS,
   LIGHT_THEME_TOKENS,
@@ -73,11 +95,18 @@ export {
   formatNodeLabel,
   resolveRawNodeDisplayLabel,
   truncateLabel,
+  createBarnesHut2DEngine,
+  ForceLayoutController,
+  buildForceLayoutWorkerSource,
+  SpatialGrid2D,
+  pointToSegmentDistSq,
   OverlayLabelLayer,
   multiplyMat4ColumnMajor,
   projectWorld3DToScreen,
   renderOverlayLabelsToContext,
   computePhysicsPreset,
+  WebGL2DRenderer,
+  parseCssColorToRgba,
   NODE_COLOR_PALETTE,
   LIGHT_THEME_TOKENS,
   DARK_THEME_TOKENS,
@@ -88,6 +117,11 @@ export {
   type FocusNeighborhood,
   type CanvasTextMeasureContext,
   type FormattedLabel,
+  type BarnesHut2DEngine,
+  type BarnesHut2DParams,
+  type ForceLayoutCallbacks,
+  type ForceLayoutUpdate,
+  type LinkGeometryRef,
   type Camera3DLike,
   type OverlayCanvasContextLike,
   type OverlayRenderParams,
@@ -95,6 +129,8 @@ export {
   type ProjectedPoint,
   type GraphSizeTier,
   type PhysicsPreset,
+  type ThreeModuleLike,
+  type WebGL2DRendererCallbacks,
   type CypherVisualizerResult,
   type ResolvedThemeMode,
   type ResolvedVisualizerOptions,
@@ -126,58 +162,52 @@ interface ForceControl {
 }
 
 interface InternalLink extends VisualizerLink {
-  __controlPoints?: number[] | null;
   __curve?: { getPoint(t: number): Position3D } | null;
 }
 
-interface GraphInstance {
-  width(value: number): GraphInstance;
-  height(value: number): GraphInstance;
-  backgroundColor?(color: string): GraphInstance;
-  nodeRelSize?(size: number): GraphInstance;
-  nodeVal?(callback: (node: VisualizerNode) => number): GraphInstance;
-  nodeColor(callback: (node: VisualizerNode) => string): GraphInstance;
-  nodeLabel(callback: (node: VisualizerNode) => string | null): GraphInstance;
-  linkColor?(callback: (link: VisualizerLink) => string): GraphInstance;
-  linkOpacity?(opacity: number): GraphInstance;
-  linkWidth?(callback: (link: VisualizerLink) => number): GraphInstance;
-  linkLabel(callback: (link: VisualizerLink) => string | null): GraphInstance;
-  linkCurvature?(callback: (link: VisualizerLink) => number): GraphInstance;
-  onNodeClick(callback: (node: VisualizerNode) => void): GraphInstance;
-  onNodeHover?(callback: (node: VisualizerNode | null, prevNode?: VisualizerNode | null) => void): GraphInstance;
-  onNodeDrag?(callback: (node: VisualizerNode) => void): GraphInstance;
-  onNodeDragEnd?(callback: (node: VisualizerNode) => void): GraphInstance;
-  onLinkClick(callback: (link: VisualizerLink) => void): GraphInstance;
-  onBackgroundClick?(callback: () => void): GraphInstance;
-  onEngineTick?(callback: () => void): GraphInstance;
-  graphData(data: { nodes: VisualizerNode[]; links: VisualizerLink[] }): GraphInstance;
-  autoPauseRedraw?(enable: boolean): GraphInstance;
-  warmupTicks?(ticks: number): GraphInstance;
-  cooldownTicks?(ticks: number): GraphInstance;
-  cooldownTime?(ms: number): GraphInstance;
-  d3AlphaDecay?(decay: number): GraphInstance;
-  d3VelocityDecay?(decay: number): GraphInstance;
+interface Graph3DInstance {
+  width(value: number): Graph3DInstance;
+  height(value: number): Graph3DInstance;
+  backgroundColor?(color: string): Graph3DInstance;
+  nodeRelSize?(size: number): Graph3DInstance;
+  nodeVal?(callback: (node: VisualizerNode) => number): Graph3DInstance;
+  nodeColor(callback: (node: VisualizerNode) => string): Graph3DInstance;
+  nodeLabel(callback: (node: VisualizerNode) => string | null): Graph3DInstance;
+  linkColor?(callback: (link: VisualizerLink) => string): Graph3DInstance;
+  linkOpacity?(opacity: number): Graph3DInstance;
+  linkLabel(callback: (link: VisualizerLink) => string | null): Graph3DInstance;
+  linkCurvature?(callback: (link: VisualizerLink) => number): Graph3DInstance;
+  onNodeClick(callback: (node: VisualizerNode) => void): Graph3DInstance;
+  onNodeHover?(callback: (node: VisualizerNode | null, prevNode?: VisualizerNode | null) => void): Graph3DInstance;
+  onNodeDrag?(callback: (node: VisualizerNode) => void): Graph3DInstance;
+  onNodeDragEnd?(callback: (node: VisualizerNode) => void): Graph3DInstance;
+  onLinkClick(callback: (link: VisualizerLink) => void): Graph3DInstance;
+  onBackgroundClick?(callback: () => void): Graph3DInstance;
+  onEngineTick?(callback: () => void): Graph3DInstance;
+  graphData(data: { nodes: VisualizerNode[]; links: VisualizerLink[] }): Graph3DInstance;
+  warmupTicks?(ticks: number): Graph3DInstance;
+  cooldownTicks?(ticks: number): Graph3DInstance;
+  cooldownTime?(ms: number): Graph3DInstance;
+  d3AlphaDecay?(decay: number): Graph3DInstance;
+  d3VelocityDecay?(decay: number): Graph3DInstance;
   d3Force?(name: string): ForceControl | undefined;
-  d3ReheatSimulation?(): GraphInstance;
-  forceEngine?(engine: 'd3' | 'ngraph'): GraphInstance;
-  nodeResolution?(resolution: number): GraphInstance;
-  linkDirectionalArrowLength?(length: number): GraphInstance;
-  linkDirectionalArrowRelPos?(position: number): GraphInstance;
-  linkDirectionalArrowColor?(callback: (link: VisualizerLink) => string): GraphInstance;
-  linkDirectionalArrowResolution?(resolution: number): GraphInstance;
-  onRenderFramePost?(callback: (ctx: CanvasRenderingContext2D, globalScale: number) => void): GraphInstance;
-  screen2GraphCoords?(x: number, y: number): { x: number; y: number };
+  d3ReheatSimulation?(): Graph3DInstance;
+  forceEngine?(engine: 'd3' | 'ngraph'): Graph3DInstance;
+  nodeResolution?(resolution: number): Graph3DInstance;
+  linkDirectionalArrowLength?(length: number): Graph3DInstance;
+  linkDirectionalArrowRelPos?(position: number): Graph3DInstance;
+  linkDirectionalArrowColor?(callback: (link: VisualizerLink) => string): Graph3DInstance;
+  linkDirectionalArrowResolution?(resolution: number): Graph3DInstance;
   graph2ScreenCoords?(x: number, y: number, z?: number): { x: number; y: number };
   camera?(): Camera3DLike | undefined;
-  zoomToFit?(durationMs?: number, padding?: number): GraphInstance;
-  refresh?(): GraphInstance;
+  zoomToFit?(durationMs?: number, padding?: number): Graph3DInstance;
+  refresh?(): Graph3DInstance;
   _destructor?(): void;
 }
 
-type ForceGraph2DFactory = () => (container: HTMLElement) => GraphInstance;
 type ForceGraph3DFactory = (
   config?: { rendererConfig?: { antialias?: boolean; powerPreference?: string } },
-) => (container: HTMLElement) => GraphInstance;
+) => (container: HTMLElement) => Graph3DInstance;
 
 const LABEL_FONT_FAMILY = 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
 const NODE_REL_SIZE = 4;
@@ -246,33 +276,12 @@ function resolveDefault<T>(module: unknown): T {
   return module as T;
 }
 
-function drawRoundedRect(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  width: number,
-  height: number,
-  radius: number,
-): void {
-  const r = Math.min(radius, width / 2, height / 2);
-  ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.lineTo(x + width - r, y);
-  ctx.quadraticCurveTo(x + width, y, x + width, y + r);
-  ctx.lineTo(x + width, y + height - r);
-  ctx.quadraticCurveTo(x + width, y + height, x + width - r, y + height);
-  ctx.lineTo(x + r, y + height);
-  ctx.quadraticCurveTo(x, y + height, x, y + height - r);
-  ctx.lineTo(x, y + r);
-  ctx.quadraticCurveTo(x, y, x + r, y);
-  ctx.closePath();
-}
-
 export class CypherVisualizer {
   private readonly container: HTMLElement;
   private options: ResolvedVisualizerOptions;
   private themeTokens: VisualizerThemeTokens;
-  private graphInstance: GraphInstance | null = null;
+  private webgl2D: WebGL2DRenderer | null = null;
+  private graph3D: Graph3DInstance | null = null;
   private overlayLayer: OverlayLabelLayer | null = null;
   private currentData: VisualizerGraphData | null = null;
   private nodesByHubRank: VisualizerNode[] = [];
@@ -284,7 +293,7 @@ export class CypherVisualizer {
   private hoveredNodeId: string | null = null;
   private selectedNodeId: string | null = null;
   private focusState: FocusNeighborhood = EMPTY_FOCUS_NEIGHBORHOOD;
-  private has3DMaterialFocusDimming = false;
+  private hasMaterialFocusDimming = false;
 
   private readonly labelColorMap = new Map<string, string>();
   private nextColorIndex = 0;
@@ -367,7 +376,7 @@ export class CypherVisualizer {
     }
 
     this.disposeThemeWatchers();
-    this.disposeGraphInstance();
+    this.disposeActiveRenderer();
 
     this.currentData = null;
     this.nodesByHubRank = [];
@@ -376,7 +385,7 @@ export class CypherVisualizer {
     this.hoveredNodeId = null;
     this.selectedNodeId = null;
     this.focusState = EMPTY_FOCUS_NEIGHBORHOOD;
-    this.has3DMaterialFocusDimming = false;
+    this.hasMaterialFocusDimming = false;
     this.nodeLabelCache.clear();
     this.edgeLabelCache.clear();
     this.textWidthCache.clear();
@@ -445,7 +454,7 @@ export class CypherVisualizer {
         this.options.focusOnHover,
       );
       if (!this.options.focusOnHover) {
-        this.has3DMaterialFocusDimming = false;
+        this.hasMaterialFocusDimming = false;
       }
     }
 
@@ -464,50 +473,61 @@ export class CypherVisualizer {
       return;
     }
 
-    if (!this.graphInstance) return;
-
     const physicsChanged =
       this.options.performanceMode !== prevPerformanceMode
       || this.options.forceEngine !== prevForceEngine
       || didPhysicsPresetChange(prevPreset, nextPreset);
 
+    if (this.webgl2D) {
+      if (physicsChanged) {
+        this.webgl2D.updatePhysics(nextPreset, true);
+      }
+      this.webgl2D.refreshVisuals(this.options.nodeSizeByDegree !== prevNodeSizeByDegree);
+      return;
+    }
+
+    if (!this.graph3D) return;
+
     if (
-      this.options.mode === '3d'
-      && (prevPreset.antialias3D !== nextPreset.antialias3D
-        || prevPreset.forceEngine3D !== nextPreset.forceEngine3D)
+      prevPreset.antialias3D !== nextPreset.antialias3D
+      || prevPreset.forceEngine3D !== nextPreset.forceEngine3D
     ) {
       this.reinitWithCurrentData();
       return;
     }
 
     if (physicsChanged) {
-      this.applyPhysicsPresetToInstance(this.graphInstance, nextPreset);
+      this.applyPhysicsPresetTo3D(this.graph3D, nextPreset);
     }
 
     const requires3DSceneRefresh =
-      this.options.mode === '3d'
-      && (this.themeTokens.mode !== prevResolvedTheme
-        || this.options.nodeSizeByDegree !== prevNodeSizeByDegree
-        || this.options.showArrows !== prevShowArrows
-        || this.options.showTooltips !== prevShowTooltips
-        || this.options.focusOnHover !== prevFocusOnHover
-        || prevPreset.autoSuppressArrows !== nextPreset.autoSuppressArrows
-        || physicsChanged);
+      this.themeTokens.mode !== prevResolvedTheme
+      || this.options.nodeSizeByDegree !== prevNodeSizeByDegree
+      || this.options.showArrows !== prevShowArrows
+      || this.options.showTooltips !== prevShowTooltips
+      || this.options.focusOnHover !== prevFocusOnHover
+      || prevPreset.autoSuppressArrows !== nextPreset.autoSuppressArrows
+      || physicsChanged;
 
-    // In 3D, label-only toggles only redraw the lightweight 2D overlay canvas without flushing 3D meshes
-    if (this.options.mode === '2d' || requires3DSceneRefresh) {
-      this.applyVisualOptionsToInstance(this.graphInstance, false);
+    if (requires3DSceneRefresh) {
+      this.applyVisualOptionsTo3D(this.graph3D, false);
     }
 
     if (physicsChanged) {
-      this.graphInstance.d3ReheatSimulation?.();
+      this.graph3D.d3ReheatSimulation?.();
     }
   }
 
-  public zoomToFit(durationMs: number = 400, padding: number = 40): void {
-    if (this.destroyed || !this.graphInstance) return;
-    this.graphInstance.zoomToFit?.(durationMs, padding);
-    this.overlay3DDirty = true;
+  public zoomToFit(durationMs: number = 400, padding: number = 48): void {
+    if (this.destroyed) return;
+    if (this.webgl2D) {
+      this.webgl2D.zoomToFit(durationMs, padding);
+      return;
+    }
+    if (this.graph3D) {
+      this.graph3D.zoomToFit?.(durationMs, padding);
+      this.overlay3DDirty = true;
+    }
   }
 
   public render(cypherResult: CypherVisualizerResult | null | undefined): void {
@@ -540,8 +560,10 @@ export class CypherVisualizer {
       if (nextMode === this.themeTokens.mode) return;
       this.themeTokens = getThemeTokens(nextMode);
       this.overlay3DDirty = true;
-      if (this.graphInstance) {
-        this.applyVisualOptionsToInstance(this.graphInstance, false);
+      if (this.webgl2D) {
+        this.webgl2D.refreshVisuals(false);
+      } else if (this.graph3D) {
+        this.applyVisualOptionsTo3D(this.graph3D, false);
       }
     };
 
@@ -591,13 +613,21 @@ export class CypherVisualizer {
 
     const runResize = () => {
       this.resizeRafId = null;
-      if (this.destroyed || !this.pendingSize || !this.graphInstance) return;
+      if (this.destroyed || !this.pendingSize) return;
       const { width: w, height: h } = this.pendingSize;
       this.pendingSize = null;
-      if (w !== this.lastWidth || h !== this.lastHeight) {
-        this.lastWidth = w;
-        this.lastHeight = h;
-        this.graphInstance.width(w).height(h);
+      if (w === this.lastWidth && h === this.lastHeight) return;
+
+      this.lastWidth = w;
+      this.lastHeight = h;
+
+      if (this.webgl2D) {
+        this.webgl2D.setSize(w, h);
+        return;
+      }
+
+      if (this.graph3D) {
+        this.graph3D.width(w).height(h);
         if (this.overlayLayer) {
           const dpr = typeof window !== 'undefined' ? (window.devicePixelRatio || 1) : 1;
           this.overlayLayer.resize(w, h, dpr);
@@ -619,22 +649,30 @@ export class CypherVisualizer {
       this.overlay3DRafId = null;
     }
     this.hasLastCameraState = false;
-    this.has3DMaterialFocusDimming = false;
+    this.hasMaterialFocusDimming = false;
     if (this.overlayLayer) {
       this.overlayLayer.destroy();
       this.overlayLayer = null;
     }
   }
 
-  private disposeGraphInstance(): void {
+  private disposeActiveRenderer(): void {
     this.stop3DOverlayLoop();
-    if (this.graphInstance) {
+    if (this.webgl2D) {
       try {
-        this.graphInstance._destructor?.();
+        this.webgl2D.destroy();
+      } catch {
+        // Ignore cleanup errors during rapid unmount/mode switch
+      }
+      this.webgl2D = null;
+    }
+    if (this.graph3D) {
+      try {
+        this.graph3D._destructor?.();
       } catch {
         // Ignore destructor errors during rapid unmount/mode switch
       }
-      this.graphInstance = null;
+      this.graph3D = null;
     }
     this.container.innerHTML = '';
   }
@@ -658,23 +696,27 @@ export class CypherVisualizer {
     return true;
   }
 
-  private shouldApply3DMaterialDimming(): boolean {
-    if (this.options.mode !== '3d') return true;
-    // On large 3D graphs (>= 1000 nodes), hovering skips full-scene material
-    // updates so Three.js doesn't re-parse all node/link colors per hover;
-    // the 2D overlay still reveals the focused 1-hop neighborhood immediately,
-    // and click selection still applies full 3D material dimming.
-    if (this.currentPreset.tier === 'large' && this.selectedNodeId === null) {
-      return false;
+  private shouldApplyFocusMaterialDimming(): boolean {
+    if (this.selectedNodeId !== null) return true;
+    if (this.options.mode === '3d') {
+      // On large 3D graphs (>= 1000 nodes), hovering skips full-scene material
+      // updates so Three.js doesn't re-parse all node/link colors per hover;
+      // the 2D overlay still reveals the focused 1-hop neighborhood immediately,
+      // and click selection still applies full 3D material dimming.
+      return this.currentPreset.tier !== 'large';
     }
-    return true;
+    // On very large 2D graphs (> 10,000 nodes + links), hovering skips full
+    // GPU color-buffer re-uploads and instead updates the focus ring + 2D overlay
+    // in O(1); click selection still applies full GPU dimming.
+    const totalElements = (this.currentData?.nodes.length ?? 0) + (this.currentData?.links.length ?? 0);
+    return totalElements <= 10_000;
   }
 
   private getEffectiveNodeColor(node: VisualizerNode): string {
     const baseColor = this.getNodeColor(node);
     if (
       this.focusState.activeNodeId === null
-      || !this.shouldApply3DMaterialDimming()
+      || !this.shouldApplyFocusMaterialDimming()
       || this.focusState.highlightedNodeIds.has(node.id)
     ) {
       return baseColor;
@@ -683,7 +725,7 @@ export class CypherVisualizer {
   }
 
   private getEffectiveLinkColor(link: VisualizerLink): string {
-    if (this.focusState.activeNodeId === null || !this.shouldApply3DMaterialDimming()) {
+    if (this.focusState.activeNodeId === null || !this.shouldApplyFocusMaterialDimming()) {
       return this.themeTokens.linkColor;
     }
     return this.focusState.highlightedLinkIds.has(link.id)
@@ -691,18 +733,8 @@ export class CypherVisualizer {
       : this.themeTokens.linkDimColor;
   }
 
-  private getEffectiveLinkWidth(link: VisualizerLink): number {
-    if (
-      this.focusState.activeNodeId !== null
-      && this.focusState.highlightedLinkIds.has(link.id)
-    ) {
-      return 2.2;
-    }
-    return 1;
-  }
-
   private getEffectiveArrowColor(link: VisualizerLink): string {
-    if (this.focusState.activeNodeId === null || !this.shouldApply3DMaterialDimming()) {
+    if (this.focusState.activeNodeId === null || !this.shouldApplyFocusMaterialDimming()) {
       return this.themeTokens.arrowColor;
     }
     return this.focusState.highlightedLinkIds.has(link.id)
@@ -733,37 +765,38 @@ export class CypherVisualizer {
       && prev.highlightedNodeIds.size === next.highlightedNodeIds.size
       && prev.highlightedLinkIds.size === next.highlightedLinkIds.size;
 
-    const want3DDimming =
-      this.options.mode === '3d'
-      && next.activeNodeId !== null
-      && this.shouldApply3DMaterialDimming();
-    const materialDimmingChanged =
-      this.options.mode === '3d' && want3DDimming !== this.has3DMaterialFocusDimming;
+    const wantDimming =
+      next.activeNodeId !== null
+      && this.shouldApplyFocusMaterialDimming();
+    const materialDimmingChanged = wantDimming !== this.hasMaterialFocusDimming;
 
     if (unchanged && !materialDimmingChanged) return;
 
     this.focusState = next;
     this.overlay3DDirty = true;
 
-    if (!this.graphInstance) return;
-
-    if (this.options.mode === '3d') {
-      if (!want3DDimming && !this.has3DMaterialFocusDimming) {
+    if (this.webgl2D) {
+      if (!wantDimming && !this.hasMaterialFocusDimming) {
+        this.webgl2D.updateHoverHighlightOnly(next.activeNodeId);
         return;
       }
-      this.has3DMaterialFocusDimming = want3DDimming;
+      this.hasMaterialFocusDimming = wantDimming;
+      this.webgl2D.refreshVisuals(false);
+      return;
     }
 
-    this.applyFocusVisuals(this.graphInstance);
+    if (!this.graph3D) return;
+
+    if (!wantDimming && !this.hasMaterialFocusDimming) {
+      return;
+    }
+    this.hasMaterialFocusDimming = wantDimming;
+    this.applyFocusVisuals3D(this.graph3D);
   }
 
-  private applyFocusVisuals(instance: GraphInstance): void {
+  private applyFocusVisuals3D(instance: Graph3DInstance): void {
     instance.nodeColor((node: VisualizerNode) => this.getEffectiveNodeColor(node));
     instance.linkColor?.((link: VisualizerLink) => this.getEffectiveLinkColor(link));
-    if (this.options.mode === '2d') {
-      // Only vary linkWidth in 2D Canvas; in 3D linkWidth > 0 triggers heavy CylinderGeometry rebuilds
-      instance.linkWidth?.((link: VisualizerLink) => this.getEffectiveLinkWidth(link));
-    }
     if (this.options.showArrows && !this.currentPreset.autoSuppressArrows) {
       instance.linkDirectionalArrowColor?.((link: VisualizerLink) => this.getEffectiveArrowColor(link));
     }
@@ -834,8 +867,20 @@ export class CypherVisualizer {
     this.initGraph().catch((error) => {
       if (!this.destroyed) {
         console.error('[CypherVisualizer] Failed to initialize renderer:', error);
+        this.renderInitErrorState(error);
       }
     });
+  }
+
+  private renderInitErrorState(error: unknown): void {
+    const tokens = this.themeTokens;
+    const message = error instanceof Error && error.message
+      ? error.message
+      : 'WebGL context could not be created.';
+    this.container.innerHTML = `<div data-grafio-error="true" style="display: flex; flex-direction: column; align-items: center; justify-content: center; width: 100%; height: 100%; padding: 24px; box-sizing: border-box; text-align: center; background: ${tokens.background}; color: ${tokens.labelTextColor}; font-family: ${LABEL_FONT_FAMILY}; font-size: 13px;">
+      <strong style="margin-bottom: 6px;">Graph renderer unavailable</strong>
+      <span style="color: ${tokens.labelSecondaryColor}; max-width: 420px;">WebGL is required to render this visualization (${this.escapeHtml(message)}).</span>
+    </div>`;
   }
 
   private reinitWithCurrentData(): void {
@@ -852,7 +897,7 @@ export class CypherVisualizer {
 
   private async initGraph(): Promise<void> {
     const token = ++this.initToken;
-    this.disposeGraphInstance();
+    this.disposeActiveRenderer();
 
     const width = Math.round(this.container.clientWidth) || 800;
     const height = Math.round(this.container.clientHeight) || 500;
@@ -921,9 +966,9 @@ export class CypherVisualizer {
         this.overlay3DDirty = true;
       });
 
-      this.graphInstance = instance;
-      this.applyPhysicsPresetToInstance(instance, initialPreset);
-      this.applyVisualOptionsToInstance(instance, false);
+      this.graph3D = instance;
+      this.applyPhysicsPresetTo3D(instance, initialPreset);
+      this.applyVisualOptionsTo3D(instance, false);
 
       // Mount crisp high-DPI 2D canvas overlay for 3D labels (zero WebGL textures)
       const dpr = typeof window !== 'undefined' ? (window.devicePixelRatio || 1) : 1;
@@ -940,30 +985,48 @@ export class CypherVisualizer {
       return;
     }
 
-    const ForceGraphModule = await import('force-graph');
+    // Unified Three.js WebGL 2D Renderer + Blob Web Worker force layout
+    const ThreeModule = await import('three');
     if (this.destroyed || token !== this.initToken) return;
 
-    const ForceGraph = resolveDefault<ForceGraph2DFactory>(ForceGraphModule);
+    const THREE = resolveDefault<ThreeModuleLike>(ThreeModule);
+    const webgl2D = new WebGL2DRenderer(
+      THREE,
+      this.container,
+      width,
+      height,
+      initialPreset.antialias3D,
+      this.collisionGrid,
+      this.textWidthCache,
+      {
+        getNodeColor: (node) => this.getNodeColor(node),
+        getEffectiveNodeColor: (node) => this.getEffectiveNodeColor(node),
+        getEffectiveLinkColor: (link) => this.getEffectiveLinkColor(link),
+        getEffectiveArrowColor: (link) => this.getEffectiveArrowColor(link),
+        getNodeRadius: (node) => this.getNodeRadius(node),
+        getFormattedNodeLabel: (node) => this.getFormattedNodeLabel(node),
+        getFormattedEdgeLabel: (link) => this.getFormattedEdgeLabel(link),
+        buildNodeTooltip: (node) => this.buildNodeTooltip(node),
+        buildLinkTooltip: (link) => this.buildLinkTooltip(link),
+        getFocusState: () => this.focusState,
+        getThemeTokens: () => this.themeTokens,
+        getVisualFlags: () => ({
+          showArrows: this.options.showArrows && !this.currentPreset.autoSuppressArrows,
+          showTooltips: this.options.showTooltips,
+          showNodeLabels: this.options.showNodeLabels,
+          showEdgeLabels: this.options.showEdgeLabels && !this.currentPreset.autoSuppressEdgeLabels,
+          labelZoomThreshold: this.options.labelZoomThreshold,
+          edgeLabelZoomThreshold: this.options.edgeLabelZoomThreshold,
+          maxHubLabelsZoomedOut: this.currentPreset.maxHubLabelsZoomedOut,
+        }),
+        onNodeHover: handleNodeHover,
+        onNodeClick: handleNodeClick,
+        onLinkClick: (link) => this.options.onLinkClick?.(link),
+        onBackgroundClick: handleBackgroundClick,
+      },
+    );
 
-    const instance = ForceGraph()(this.container)
-      .width(width)
-      .height(height)
-      .onNodeClick(handleNodeClick)
-      .onLinkClick((link: VisualizerLink) => {
-        this.options.onLinkClick?.(link);
-      });
-    instance.nodeRelSize?.(NODE_REL_SIZE);
-    instance.autoPauseRedraw?.(true);
-    instance.onNodeHover?.(handleNodeHover);
-    instance.onBackgroundClick?.(handleBackgroundClick);
-
-    instance.onRenderFramePost?.((ctx, globalScale) => {
-      this.render2DOverlayLabels(ctx, globalScale);
-    });
-
-    this.graphInstance = instance;
-    this.applyPhysicsPresetToInstance(instance, initialPreset);
-    this.applyVisualOptionsToInstance(instance, false);
+    this.webgl2D = webgl2D;
 
     if (this.pendingData) {
       const dataToApply = this.pendingData;
@@ -981,7 +1044,7 @@ export class CypherVisualizer {
       if (
         this.destroyed
         || this.options.mode !== '3d'
-        || !this.graphInstance
+        || !this.graph3D
         || !this.overlayLayer
       ) {
         return;
@@ -994,7 +1057,7 @@ export class CypherVisualizer {
         this.overlay3DDirty = true;
       }
 
-      const cam = this.graphInstance.camera?.();
+      const cam = this.graph3D.camera?.();
       const pos = cam?.position;
       const quat = cam?.quaternion;
       let cameraMoved = false;
@@ -1033,7 +1096,7 @@ export class CypherVisualizer {
   }
 
   private render3DOverlayFrame(cam?: Camera3DLike): void {
-    if (!this.overlayLayer || !this.graphInstance || !this.currentData) return;
+    if (!this.overlayLayer || !this.graph3D || !this.currentData) return;
 
     const effectiveShowEdgeLabels =
       this.options.showEdgeLabels && !this.currentPreset.autoSuppressEdgeLabels;
@@ -1058,7 +1121,7 @@ export class CypherVisualizer {
       );
     }
 
-    const instance = this.graphInstance;
+    const instance = this.graph3D;
     const projectPoint = (x: number, y: number, z: number): ProjectedPoint | null => {
       if (hasCameraMatrices) {
         return projectWorld3DToScreen(x, y, z, this.projViewMatrix, width, height);
@@ -1139,20 +1202,17 @@ export class CypherVisualizer {
     });
   }
 
-  private applyPhysicsPresetToInstance(instance: GraphInstance, preset: PhysicsPreset): void {
+  private applyPhysicsPresetTo3D(instance: Graph3DInstance, preset: PhysicsPreset): void {
     instance.warmupTicks?.(preset.warmupTicks);
     instance.cooldownTicks?.(preset.cooldownTicks);
     instance.cooldownTime?.(preset.cooldownTime);
     instance.d3AlphaDecay?.(preset.d3AlphaDecay);
     instance.d3VelocityDecay?.(preset.d3VelocityDecay);
+    instance.forceEngine?.(preset.forceEngine3D);
+    instance.nodeResolution?.(preset.nodeResolution3D);
+    instance.linkDirectionalArrowResolution?.(preset.arrowResolution3D);
 
-    if (this.options.mode === '3d') {
-      instance.forceEngine?.(preset.forceEngine3D);
-      instance.nodeResolution?.(preset.nodeResolution3D);
-      instance.linkDirectionalArrowResolution?.(preset.arrowResolution3D);
-    }
-
-    if (this.options.mode === '2d' || preset.forceEngine3D === 'd3') {
+    if (preset.forceEngine3D === 'd3') {
       const charge = instance.d3Force?.('charge');
       charge?.strength?.(preset.chargeStrength);
       charge?.distanceMax?.(preset.chargeDistanceMax);
@@ -1163,7 +1223,7 @@ export class CypherVisualizer {
     }
   }
 
-  private applyVisualOptionsToInstance(instance: GraphInstance, refresh3D: boolean = true): void {
+  private applyVisualOptionsTo3D(instance: Graph3DInstance, refresh3D: boolean = true): void {
     const tokens = this.themeTokens;
     const preset = this.currentPreset;
     const effectiveShowArrows = this.options.showArrows && !preset.autoSuppressArrows;
@@ -1175,34 +1235,24 @@ export class CypherVisualizer {
       this.options.showTooltips ? this.buildNodeTooltip(node) : null
     ));
     instance.linkColor?.((link: VisualizerLink) => this.getEffectiveLinkColor(link));
-    if (this.options.mode === '2d') {
-      instance.linkWidth?.((link: VisualizerLink) => this.getEffectiveLinkWidth(link));
-    }
+    instance.linkOpacity?.(0.85);
     instance.linkLabel((link: VisualizerLink) => (
       this.options.showTooltips ? this.buildLinkTooltip(link) : null
     ));
     instance.linkCurvature?.((link: VisualizerLink) => link.curvature || 0);
 
-    if (this.options.mode === '3d') {
-      // three-forcegraph defaults linkOpacity to 0.2 and multiplies it with link/arrow RGBA alpha
-      instance.linkOpacity?.(0.85);
-    }
-
     if (effectiveShowArrows) {
-      const arrowLength = this.options.mode === '3d' ? 6.5 : 4.5;
       instance
-        .linkDirectionalArrowLength?.(arrowLength)
+        .linkDirectionalArrowLength?.(6.5)
         ?.linkDirectionalArrowRelPos?.(1)
         ?.linkDirectionalArrowColor?.((link: VisualizerLink) => this.getEffectiveArrowColor(link));
     } else {
       instance.linkDirectionalArrowLength?.(0);
     }
 
-    if (this.options.mode === '3d') {
-      this.overlay3DDirty = true;
-      if (refresh3D) {
-        instance.refresh?.();
-      }
+    this.overlay3DDirty = true;
+    if (refresh3D) {
+      instance.refresh?.();
     }
   }
 
@@ -1224,10 +1274,9 @@ export class CypherVisualizer {
       data,
       this.options.focusOnHover,
     );
-    this.has3DMaterialFocusDimming =
-      this.options.mode === '3d'
-      && this.focusState.activeNodeId !== null
-      && this.shouldApply3DMaterialDimming();
+    this.hasMaterialFocusDimming =
+      this.focusState.activeNodeId !== null
+      && this.shouldApplyFocusMaterialDimming();
 
     this.rebuildFormattedLabelCaches();
     this.currentPreset = computePhysicsPreset(
@@ -1238,312 +1287,22 @@ export class CypherVisualizer {
     );
     this.overlay3DDirty = true;
 
-    if (!this.graphInstance) {
-      this.pendingData = data;
+    if (this.webgl2D) {
+      this.webgl2D.setData(data, this.nodesByHubRank, this.nodeById, this.currentPreset);
       return;
     }
 
-    this.applyPhysicsPresetToInstance(this.graphInstance, this.currentPreset);
-    this.applyVisualOptionsToInstance(this.graphInstance, false);
-    this.graphInstance.graphData({
-      nodes: data.nodes,
-      links: data.links,
-    });
-  }
-
-  /**
-   * Single-pass priority-ordered 2D label & focus-ring renderer executed in
-   * `onRenderFramePost`.
-   * Features:
-   * - Viewport frustum culling in O(1) per node/link
-   * - Focus mode ring + automatic 1-hop neighbor label reveal
-   * - Zoom-based Level of Detail (viewport-local top hubs far out, full + subtitle up close)
-   * - Screen-space spatial-hash collision avoidance (zero overlapping labels)
-   * - Cached text widths (zero `ctx.measureText()` calls per frame)
-   */
-  private render2DOverlayLabels(ctx: CanvasRenderingContext2D, globalScale: number): void {
-    if (!this.currentData || !this.graphInstance || globalScale <= 0) return;
-
-    const focus = this.focusState;
-    const hasFocus = focus.activeNodeId !== null;
-    const showNodes = this.options.showNodeLabels || hasFocus;
-    const showGeneralEdges =
-      this.options.showEdgeLabels
-      && !this.currentPreset.autoSuppressEdgeLabels
-      && globalScale >= this.options.edgeLabelZoomThreshold;
-    const showFocusedEdges = hasFocus && focus.highlightedLinkIds.size > 0;
-    const showEdges = showFocusedEdges || (!hasFocus && showGeneralEdges);
-
-    if (!showNodes && !showEdges) return;
-
-    const width = this.lastWidth || this.container.clientWidth || 800;
-    const height = this.lastHeight || this.container.clientHeight || 500;
-    const topLeft = this.graphInstance.screen2GraphCoords?.(0, 0);
-    const bottomRight = this.graphInstance.screen2GraphCoords?.(width, height);
-    if (!topLeft || !bottomRight) return;
-
-    const worldMargin = 64 / globalScale;
-    const minX = Math.min(topLeft.x, bottomRight.x) - worldMargin;
-    const maxX = Math.max(topLeft.x, bottomRight.x) + worldMargin;
-    const minY = Math.min(topLeft.y, bottomRight.y) - worldMargin;
-    const maxY = Math.max(topLeft.y, bottomRight.y) + worldMargin;
-    const originX = Math.min(topLeft.x, bottomRight.x);
-    const originY = Math.min(topLeft.y, bottomRight.y);
-
-    this.collisionGrid.reset();
-
-    const tokens = this.themeTokens;
-
-    // Draw crisp highlight ring around the active focused node
-    if (focus.activeNodeId) {
-      const activeNode = this.nodeById.get(focus.activeNodeId);
-      if (
-        activeNode
-        && typeof activeNode.x === 'number'
-        && typeof activeNode.y === 'number'
-      ) {
-        const radius = this.getNodeRadius(activeNode) + 2.5 / globalScale;
-        ctx.save();
-        ctx.beginPath();
-        ctx.arc(activeNode.x, activeNode.y, radius, 0, Math.PI * 2);
-        ctx.strokeStyle = this.getNodeColor(activeNode);
-        ctx.lineWidth = 2 / globalScale;
-        ctx.stroke();
-        ctx.restore();
-      }
+    if (this.graph3D) {
+      this.applyPhysicsPresetTo3D(this.graph3D, this.currentPreset);
+      this.applyVisualOptionsTo3D(this.graph3D, false);
+      this.graph3D.graphData({
+        nodes: data.nodes,
+        links: data.links,
+      });
+      return;
     }
 
-    if (showNodes) {
-      const isZoomedOut = globalScale < this.options.labelZoomThreshold;
-      const showSubtitles = globalScale >= 2.0;
-      const baseScreenFont = isZoomedOut ? 11 : Math.max(10.5, Math.min(13, 10 + globalScale * 0.9));
-      const padXScreen = 6;
-      const padYScreen = 2.5;
-      const subFontSizeScreen = 9.5;
-      const maxZoomedOutLabels = this.currentPreset.maxHubLabelsZoomedOut;
-      let placedNodeLabels = 0;
-
-      ctx.save();
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-
-      const tryDraw2DNodeLabel = (
-        node: VisualizerNode,
-        isActive: boolean,
-        isNeighbor: boolean,
-      ): boolean => {
-        const x = node.x;
-        const y = node.y;
-        if (typeof x !== 'number' || typeof y !== 'number') return false;
-        if (x < minX || x > maxX || y < minY || y > maxY) return false;
-
-        const formatted = this.getFormattedNodeLabel(node);
-        const text = isActive || showSubtitles ? formatted.full : formatted.truncated;
-        if (!text) return false;
-
-        const screenFontSize = isActive ? Math.max(12, baseScreenFont) : baseScreenFont;
-        const worldFontSize = screenFontSize / globalScale;
-        const fontWeight = isActive ? '600' : '500';
-        const hasSubtitle =
-          (isActive || showSubtitles)
-          && node.primaryLabel !== 'Node'
-          && node.primaryLabel !== text;
-
-        const screenTextW = this.textWidthCache.measureCanvasText(
-          ctx,
-          text,
-          screenFontSize,
-          fontWeight,
-          LABEL_FONT_FAMILY,
-        );
-        const screenSubW = hasSubtitle
-          ? this.textWidthCache.measureCanvasText(
-              ctx,
-              node.primaryLabel,
-              subFontSizeScreen,
-              '500',
-              LABEL_FONT_FAMILY,
-            )
-          : 0;
-
-        const screenPillW = Math.max(screenTextW, screenSubW) + padXScreen * 2;
-        const screenPillH = hasSubtitle
-          ? screenFontSize + subFontSizeScreen + padYScreen * 2 + 2
-          : screenFontSize + padYScreen * 2;
-
-        const nodeRadius = this.getNodeRadius(node);
-        const sx = (x - originX) * globalScale;
-        const syTop = (y + nodeRadius - originY) * globalScale + 3;
-
-        if (
-          !this.collisionGrid.tryPlace(
-            sx - screenPillW / 2,
-            syTop,
-            screenPillW,
-            screenPillH,
-            isActive ? 2 : 4,
-          )
-        ) {
-          return false;
-        }
-
-        const worldPillW = screenPillW / globalScale;
-        const worldPillH = screenPillH / globalScale;
-        const worldTopY = y + nodeRadius + 3 / globalScale;
-        const worldRadius = 4 / globalScale;
-
-        drawRoundedRect(ctx, x - worldPillW / 2, worldTopY, worldPillW, worldPillH, worldRadius);
-        ctx.fillStyle = tokens.labelBgColor;
-        ctx.fill();
-        ctx.lineWidth = (isActive ? 1.5 : isNeighbor ? 1.1 : 0.75) / globalScale;
-        ctx.strokeStyle = isActive || isNeighbor ? this.getNodeColor(node) : tokens.labelBorderColor;
-        ctx.stroke();
-
-        ctx.font = `${fontWeight} ${worldFontSize}px ${LABEL_FONT_FAMILY}`;
-        ctx.fillStyle = tokens.labelTextColor;
-        if (hasSubtitle) {
-          const primaryCenterY = worldTopY + (padYScreen + screenFontSize * 0.5) / globalScale;
-          ctx.fillText(text, x, primaryCenterY);
-
-          const subWorldFont = subFontSizeScreen / globalScale;
-          ctx.font = `500 ${subWorldFont}px ${LABEL_FONT_FAMILY}`;
-          ctx.fillStyle = tokens.labelSecondaryColor;
-          const subCenterY =
-            worldTopY + (padYScreen + screenFontSize + 2 + subFontSizeScreen * 0.5) / globalScale;
-          ctx.fillText(node.primaryLabel, x, subCenterY);
-        } else {
-          ctx.fillText(text, x, worldTopY + worldPillH / 2);
-        }
-
-        return true;
-      };
-
-      if (hasFocus) {
-        // Active node first, then its 1-hop neighbors (dimmed nodes hide labels to keep focus crisp)
-        const activeNode = focus.activeNodeId ? this.nodeById.get(focus.activeNodeId) : undefined;
-        if (activeNode && tryDraw2DNodeLabel(activeNode, true, false)) {
-          placedNodeLabels++;
-        }
-        for (let i = 0; i < this.nodesByHubRank.length; i++) {
-          const node = this.nodesByHubRank[i];
-          if (node.id === focus.activeNodeId || !focus.highlightedNodeIds.has(node.id)) continue;
-          if (tryDraw2DNodeLabel(node, false, true)) {
-            placedNodeLabels++;
-          }
-        }
-      } else {
-        for (let i = 0; i < this.nodesByHubRank.length; i++) {
-          if (isZoomedOut && placedNodeLabels >= maxZoomedOutLabels) break;
-          if (tryDraw2DNodeLabel(this.nodesByHubRank[i], false, false)) {
-            placedNodeLabels++;
-          }
-        }
-      }
-
-      ctx.restore();
-    }
-
-    if (showEdges) {
-      const screenFontSize = 9.5;
-      const worldFontSize = screenFontSize / globalScale;
-      const padXScreen = 5;
-      const padYScreen = 2;
-      const links = this.currentData.links as InternalLink[];
-
-      ctx.save();
-      ctx.font = `500 ${worldFontSize}px ${LABEL_FONT_FAMILY}`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-
-      for (let i = 0; i < links.length; i++) {
-        const link = links[i];
-        const isFocusedEdge = showFocusedEdges && focus.highlightedLinkIds.has(link.id);
-        if (hasFocus && !isFocusedEdge) continue;
-
-        const start = typeof link.source === 'string' ? undefined : link.source;
-        const end = typeof link.target === 'string' ? undefined : link.target;
-        if (
-          !start || !end
-          || typeof start.x !== 'number' || typeof start.y !== 'number'
-          || typeof end.x !== 'number' || typeof end.y !== 'number'
-        ) {
-          continue;
-        }
-
-        const formatted = this.getFormattedEdgeLabel(link);
-        const text = formatted.truncated;
-        if (!text) continue;
-
-        let midX: number;
-        let midY: number;
-        const cp = link.__controlPoints;
-        if (cp && cp.length === 2) {
-          midX = 0.25 * start.x + 0.5 * cp[0] + 0.25 * end.x;
-          midY = 0.25 * start.y + 0.5 * cp[1] + 0.25 * end.y;
-        } else if (cp && cp.length === 4) {
-          midX = 0.125 * start.x + 0.375 * cp[0] + 0.375 * cp[2] + 0.125 * end.x;
-          midY = 0.125 * start.y + 0.375 * cp[1] + 0.375 * cp[3] + 0.125 * end.y;
-        } else {
-          midX = (start.x + end.x) * 0.5;
-          midY = (start.y + end.y) * 0.5;
-        }
-
-        if (midX < minX || midX > maxX || midY < minY || midY > maxY) continue;
-
-        const screenTextW = this.textWidthCache.measureCanvasText(
-          ctx,
-          text,
-          screenFontSize,
-          '500',
-          LABEL_FONT_FAMILY,
-        );
-        const screenPillW = screenTextW + padXScreen * 2;
-        const screenPillH = screenFontSize + padYScreen * 2;
-
-        const isSelfLoop = start.id === end.id;
-        if (!isSelfLoop && !isFocusedEdge) {
-          const edgeScreenLen = Math.hypot(end.x - start.x, end.y - start.y) * globalScale;
-          if (edgeScreenLen < screenPillW + 18) continue;
-        }
-
-        const sx = (midX - originX) * globalScale;
-        const sy = (midY - originY) * globalScale;
-        if (
-          !this.collisionGrid.tryPlace(
-            sx - screenPillW / 2,
-            sy - screenPillH / 2,
-            screenPillW,
-            screenPillH,
-            4,
-          )
-        ) {
-          continue;
-        }
-
-        const worldPillW = screenPillW / globalScale;
-        const worldPillH = screenPillH / globalScale;
-        const worldRadius = 3 / globalScale;
-
-        drawRoundedRect(
-          ctx,
-          midX - worldPillW / 2,
-          midY - worldPillH / 2,
-          worldPillW,
-          worldPillH,
-          worldRadius,
-        );
-        ctx.fillStyle = tokens.edgeLabelBgColor;
-        ctx.fill();
-        ctx.lineWidth = (isFocusedEdge ? 1 : 0.75) / globalScale;
-        ctx.strokeStyle = isFocusedEdge ? tokens.linkHighlightColor : tokens.edgeLabelBorderColor;
-        ctx.stroke();
-
-        ctx.fillStyle = tokens.edgeLabelTextColor;
-        ctx.fillText(text, midX, midY);
-      }
-
-      ctx.restore();
-    }
+    this.pendingData = data;
   }
 
   private escapeHtml(unsafe: string): string {
