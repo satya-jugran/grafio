@@ -139,6 +139,7 @@ interface GraphInstance {
   nodeColor(callback: (node: VisualizerNode) => string): GraphInstance;
   nodeLabel(callback: (node: VisualizerNode) => string | null): GraphInstance;
   linkColor?(callback: (link: VisualizerLink) => string): GraphInstance;
+  linkOpacity?(opacity: number): GraphInstance;
   linkWidth?(callback: (link: VisualizerLink) => number): GraphInstance;
   linkLabel(callback: (link: VisualizerLink) => string | null): GraphInstance;
   linkCurvature?(callback: (link: VisualizerLink) => number): GraphInstance;
@@ -1182,9 +1183,15 @@ export class CypherVisualizer {
     ));
     instance.linkCurvature?.((link: VisualizerLink) => link.curvature || 0);
 
+    if (this.options.mode === '3d') {
+      // three-forcegraph defaults linkOpacity to 0.2 and multiplies it with link/arrow RGBA alpha
+      instance.linkOpacity?.(0.85);
+    }
+
     if (effectiveShowArrows) {
+      const arrowLength = this.options.mode === '3d' ? 6.5 : 4.5;
       instance
-        .linkDirectionalArrowLength?.(4)
+        .linkDirectionalArrowLength?.(arrowLength)
         ?.linkDirectionalArrowRelPos?.(1)
         ?.linkDirectionalArrowColor?.((link: VisualizerLink) => this.getEffectiveArrowColor(link));
     } else {

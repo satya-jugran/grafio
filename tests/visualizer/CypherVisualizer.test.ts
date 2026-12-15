@@ -61,6 +61,7 @@ interface MockGraphInstance {
   nodeColor: AnyMock;
   nodeLabel: AnyMock;
   linkColor: AnyMock;
+  linkOpacity: AnyMock;
   linkWidth: AnyMock;
   linkLabel: AnyMock;
   linkCurvature: AnyMock;
@@ -157,6 +158,7 @@ function createMockGraphInstance(
   inst.nodeColor = chainable();
   inst.nodeLabel = chainable();
   inst.linkColor = chainable();
+  inst.linkOpacity = chainable();
   inst.linkWidth = chainable();
   inst.linkLabel = chainable();
   inst.linkCurvature = chainable();
@@ -981,6 +983,7 @@ describe('@grafio/visualizer CypherVisualizer lifecycle, focus, theme observer &
     expect(first3D.refresh).not.toHaveBeenCalled();
     expect(first3D.forceEngine).toHaveBeenLastCalledWith('ngraph');
     expect(first3D.linkWidth).not.toHaveBeenCalled();
+    expect(first3D.linkOpacity).toHaveBeenLastCalledWith(0.85);
 
     viz.updateOptions({ forceEngine: 'd3' });
     await flushMicrotasks();
