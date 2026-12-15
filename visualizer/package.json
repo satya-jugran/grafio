@@ -23,7 +23,8 @@
     "build": "node scripts/build.js",
     "build:types": "tsc --emitDeclarationOnly",
     "build:all": "npm run build && npm run build:types",
-    "clean": "rimraf dist types"
+    "build:harness": "esbuild src/index.ts --bundle --format=esm --target=es2020 --outfile=test/visualizer.standalone.mjs",
+    "clean": "rimraf dist types test/visualizer.standalone.mjs"
   },
   "keywords": [
     "graph",

@@ -14,7 +14,7 @@ function VisualizerComponent({
   mode, 
   lastQueryResult, 
   isBrowser,
-  showPermanentLabels,
+  showNodeLabels,
   showEdgeLabels,
   onNodeClick,
   onLinkClick 
@@ -22,29 +22,47 @@ function VisualizerComponent({
   mode: '2d' | '3d', 
   lastQueryResult: any, 
   isBrowser: boolean,
-  showPermanentLabels: boolean,
+  showNodeLabels: boolean,
   showEdgeLabels: boolean,
   onNodeClick: (node: any) => void,
   onLinkClick: (link: any) => void
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const visualizerRef = useRef<any>(null);
+  const latestPropsRef = useRef({
+    mode,
+    lastQueryResult,
+    showNodeLabels,
+    showEdgeLabels,
+    onNodeClick,
+    onLinkClick,
+  });
+  latestPropsRef.current = {
+    mode,
+    lastQueryResult,
+    showNodeLabels,
+    showEdgeLabels,
+    onNodeClick,
+    onLinkClick,
+  };
 
   useEffect(() => {
     let isMounted = true;
     if (isBrowser && containerRef.current) {
       import('@grafio/visualizer').then(({ CypherVisualizer }) => {
-        if (!isMounted) return;
-        visualizerRef.current = new CypherVisualizer(containerRef.current!, { 
-          mode, 
+        if (!isMounted || !containerRef.current) return;
+        const current = latestPropsRef.current;
+        visualizerRef.current = new CypherVisualizer(containerRef.current, { 
+          mode: current.mode, 
+          theme: 'auto',
           showArrows: true,
-          showPermanentLabels,
-          showEdgeLabels,
-          onNodeClick,
-          onLinkClick
+          showNodeLabels: current.showNodeLabels,
+          showEdgeLabels: current.showEdgeLabels,
+          onNodeClick: (node: any) => latestPropsRef.current.onNodeClick(node),
+          onLinkClick: (link: any) => latestPropsRef.current.onLinkClick(link),
         });
-        if (lastQueryResult) {
-          visualizerRef.current.render(lastQueryResult);
+        if (current.lastQueryResult) {
+          visualizerRef.current.render(current.lastQueryResult);
         }
       });
       
@@ -56,7 +74,22 @@ function VisualizerComponent({
         }
       };
     }
-  }, [isBrowser, mode, showPermanentLabels, showEdgeLabels]);
+  }, [isBrowser]);
+
+  useEffect(() => {
+    if (visualizerRef.current) {
+      visualizerRef.current.setMode(mode);
+    }
+  }, [mode]);
+
+  useEffect(() => {
+    if (visualizerRef.current) {
+      visualizerRef.current.updateOptions({
+        showNodeLabels,
+        showEdgeLabels,
+      });
+    }
+  }, [showNodeLabels, showEdgeLabels]);
 
   useEffect(() => {
     if (visualizerRef.current && lastQueryResult) {
@@ -84,7 +117,7 @@ export default function Playground() {
   const [visualizerMode, setVisualizerMode] = useState<'2d' | '3d'>('2d');
   const [lastQueryResult, setLastQueryResult] = useState<any>(null);
   const [selectedElement, setSelectedElement] = useState<any>(null);
-  const [showPermanentLabels, setShowPermanentLabels] = useState<boolean>(false);
+  const [showNodeLabels, setShowNodeLabels] = useState<boolean>(true);
   const [showEdgeLabels, setShowEdgeLabels] = useState<boolean>(true);
   const [initStatus, setInitStatus] = useState<{message: string, type: 'success' | 'error'} | null>(null);
 
@@ -268,8 +301,8 @@ export default function Playground() {
                     <label style={{ display: 'flex', alignItems: 'center', fontSize: '0.85em', gap: '0.25rem', cursor: 'pointer' }}>
                       <input 
                         type="checkbox" 
-                        checked={showPermanentLabels} 
-                        onChange={(e) => setShowPermanentLabels(e.target.checked)} 
+                        checked={showNodeLabels} 
+                        onChange={(e) => setShowNodeLabels(e.target.checked)} 
                       />
                       Node Labels
                     </label>
@@ -304,7 +337,7 @@ export default function Playground() {
                         mode={visualizerMode} 
                         lastQueryResult={lastQueryResult} 
                         isBrowser={isBrowser}
-                        showPermanentLabels={showPermanentLabels}
+                        showNodeLabels={showNodeLabels}
                         showEdgeLabels={showEdgeLabels}
                         onNodeClick={(node) => setSelectedElement({ type: 'Node', data: node })}
                         onLinkClick={(link) => setSelectedElement({ type: 'Edge', data: link })}
@@ -330,7 +363,7 @@ export default function Playground() {
                         {selectedElement ? (
                           <>
                             <strong style={{ display: 'block', marginBottom: '0.5rem', color: 'var(--ifm-color-primary)' }}>
-                              {selectedElement.type}: {selectedElement.data.label || selectedElement.data.name || selectedElement.data.id}
+                              {selectedElement.type}: {selectedElement.data.displayLabel || selectedElement.data.type || selectedElement.data.id}
                             </strong>
                             <pre style={{ margin: 0, fontSize: '0.85em', backgroundColor: 'transparent', padding: 0 }}>
                               {JSON.stringify(selectedElement.data.data, null, 2)}

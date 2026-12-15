@@ -60,3 +60,4 @@ browser/types/
 visualizer/dist/
 visualizer/node_modules/
 visualizer/types/
+visualizer/test/visualizer.standalone.mjs
