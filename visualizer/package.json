@@ -1,10 +1,10 @@
 {
   "name": "@grafio/visualizer",
-  "version": "8.4.0",
+  "version": "8.5.0",
   "publishConfig": {
     "access": "public"
   },
-  "description": "3D and 2D force-directed graph visualizer for Grafio cypher query results",
+  "description": "High-performance WebGL 2D and 3D force-directed graph visualizer for Grafio Cypher query results",
   "main": "./dist/visualizer.js",
   "module": "./dist/visualizer.mjs",
   "types": "./types/index.d.ts",
@@ -32,6 +32,7 @@
     "cypher",
     "visualizer",
     "force-graph",
+    "webgl",
     "3d"
   ],
   "author": "Satya Jugran",

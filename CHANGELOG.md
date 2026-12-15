@@ -5,6 +5,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [8.5.0] - 2026-12-15
+
+### Breaking Changes (`@grafio/visualizer`)
+
+- **Clean vNext Visualizer API:** Renamed `VisualizerOptions` fields (`showPermanentLabels` → `showNodeLabels`, `showHoverData` → `showTooltips`), redesigned `VisualizerNode` (`labels`, `primaryLabel`, `displayLabel`, `degree`, `hubRank`), `VisualizerLink` (`type`, `curvature`), and `VisualizerGraphData` (`adjacency`, `incidentLinks`), and removed `force-graph` and `three-spritetext` from `@grafio/visualizer` dependencies (leaving only `three` and `3d-force-graph`).
+
+### New Features & Performance (`@grafio/visualizer`)
+
+- **Unified Three.js WebGL 2D Renderer (`WebGL2DRenderer`):** Replaced Canvas 2D `force-graph` with a GPU-accelerated Three.js orthographic renderer across all 2D graph sizes using 2–3 draw calls total: instanced analytical SDF circles (`fwidth` anti-aliasing + focus rings), batched `THREE.LineSegments` tessellating straight, curved parallel/bidirectional, and self-loop edges with per-vertex RGBA alpha, and optional instanced directional arrows.
+- **Off-Main-Thread Barnes-Hut 2D Layout (`ForceLayoutController` / `barnesHut2D`):** Added a self-contained flat typed-array Barnes-Hut 2D force simulation running inside an inline Blob Web Worker with Transferable `Float32Array` position streaming, monotonic generation `epoch` guards (dropping stale frames from prior graphs), and automatic chunked main-thread fallback (both at startup and mid-session on worker error).
+- **High-DPI Projected Label Overlay (`OverlayLabelLayer` / `labelEngine`):** Shared 2D canvas overlay for both WebGL 2D and WebGL 3D (replacing per-node/per-edge 3D `SpriteText` textures) featuring smart display-label resolution (`properties.name` → `title` → `label` → `id`) with Unicode-safe ellipsis truncation, cached text widths, O(1) spatial-hash collision culling (`LabelCollisionGrid`), zoom-based Level of Detail, viewport frustum culling, and zero-allocation 3D camera matrix projection.
+- **Interactive Focus, Degree Sizing & Live Theming:** Enabled 1-hop neighborhood highlighting (`focusOnHover`, `onSelectionChange`, `clearSelection()`) and logarithmic degree-based node sizing (`nodeSizeByDegree`) by default, added live `theme: 'auto'` synchronization (`MutationObserver` + `matchMedia`), live `updateOptions()` without tearing down the renderer, `zoomToFit()`, O(1) `getStats()`, `SpatialGrid2D` picking, O(deg) node dragging with `setPointerCapture`, two-finger touch pinch-to-zoom, and crisp 3D arrows (`linkOpacity: 0.85`).
+- **Playground & Stress-Test Harness:** Updated the Docusaurus Playground (`/playground`) with live option toggles, `Zoom to Fit`, live node/edge counts, and synced selection clearing, and added a standalone browser benchmark harness (`visualizer/test/stress-test.html`, 100–50,000 nodes).
+
+### Bug Fixes (`@grafio/visualizer`)
+
+- **Lifecycle & Context Cleanup:** Fixed WebGL/RAF leaks on `setMode()` by properly disposing active renderers (`_destructor()` / `forceContextLoss()` + `dispose()`), guarded async dynamic imports with a monotonic `initToken`, throttled `ResizeObserver` via `requestAnimationFrame`, added `WeakSet` cycle protection in `extractGraphData()`, mounted the 3D overlay inside `.scene-container` before `.float-tooltip-kap` without mutating stylesheet-positioned containers, and added a visible fallback error banner when WebGL is unavailable.
+
 ## [8.4.0] - 2026-11-26
 
 ### New Features

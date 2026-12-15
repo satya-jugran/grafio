@@ -1,6 +1,6 @@
 # Visualization
 
-Export your graph to Mermaid diagrams for visualization.
+Export your graph to Mermaid diagrams for static visualization, or use [`@grafio/visualizer`](../supporting-libraries/grafio-visualizer) for interactive WebGL 2D and 3D graph exploration in the browser.
 
 ## Quick Start
 
@@ -80,6 +80,7 @@ Install the [Mermaid Markdown Preview](https://marketplace.visualstudio.com/item
 
 ## Next Steps
 
+- [`@grafio/visualizer`](../supporting-libraries/grafio-visualizer) — interactive WebGL 2D & 3D graph renderer for Cypher results
 - [Serialization](./serialization) — JSON export/import
 - [Core Concepts](./core-concepts) — graph data model
 - [API Reference](../api-reference/graph-to-mermaid) — full API

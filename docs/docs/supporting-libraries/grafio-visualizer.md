@@ -141,3 +141,17 @@ async function visualizeResults() {
   console.log('Rendered:', visualizer.getStats());
 }
 ```
+
+## Migrating from `8.4.x` to `8.5.0`
+
+`8.5.0` replaces the Canvas 2D (`force-graph`) and 3D `SpriteText` (`three-spritetext`) rendering paths with a unified Three.js WebGL 2D + Blob Web Worker engine and a shared high-DPI 2D label overlay, alongside a cleaner public API:
+
+| Previous (`8.4.x`) | New (`8.5.0`) |
+|---|---|
+| `showPermanentLabels` | `showNodeLabels` |
+| `showHoverData` | `showTooltips` |
+| `node.label` | `node.primaryLabel`, `node.labels`, `node.displayLabel` |
+| `link.name` | `link.type` (plus auto-computed `link.curvature`) |
+| Re-creating instance on option toggle | `visualizer.updateOptions(partial)` |
+| Dependencies: `three`, `3d-force-graph`, `force-graph`, `three-spritetext` | Dependencies: `three`, `3d-force-graph` |
+
