@@ -134,6 +134,10 @@ interface BrowserGlobalsLike {
       classList?: { contains(name: string): boolean };
     } | null;
   };
+  window?: {
+    getComputedStyle?: (el: ThemeContainerLike) => { backgroundColor: string };
+    matchMedia?: (query: string) => { matches: boolean };
+  };
   getComputedStyle?: (el: ThemeContainerLike) => { backgroundColor: string };
   matchMedia?: (query: string) => { matches: boolean };
 }
@@ -160,10 +164,11 @@ export function resolveThemeMode(
     if (docEl.classList?.contains('dark')) return 'dark';
   }
 
-  if (container && typeof globals.getComputedStyle === 'function') {
+  const getComputedStyleFn = globals.window?.getComputedStyle ?? globals.getComputedStyle;
+  if (container && typeof getComputedStyleFn === 'function') {
     let el: ThemeContainerLike | null = container;
     while (el) {
-      const bg = globals.getComputedStyle(el).backgroundColor;
+      const bg = getComputedStyleFn(el).backgroundColor;
       const rgba = parseCssRgb(bg);
       if (rgba && rgba[3] > 0.1) {
         return relativeLuminance(rgba[0], rgba[1], rgba[2]) < 0.35 ? 'dark' : 'light';
@@ -172,8 +177,9 @@ export function resolveThemeMode(
     }
   }
 
-  if (typeof globals.matchMedia === 'function') {
-    if (globals.matchMedia('(prefers-color-scheme: dark)').matches) {
+  const matchMediaFn = globals.window?.matchMedia ?? globals.matchMedia;
+  if (typeof matchMediaFn === 'function') {
+    if (matchMediaFn('(prefers-color-scheme: dark)').matches) {
       return 'dark';
     }
   }

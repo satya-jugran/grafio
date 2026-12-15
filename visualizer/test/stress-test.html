@@ -115,6 +115,8 @@
       <label><input id="chk-node-labels" type="checkbox" checked /> Node Labels</label>
       <label><input id="chk-edge-labels" type="checkbox" /> Edge Labels</label>
       <label><input id="chk-arrows" type="checkbox" checked /> Arrows</label>
+      <label><input id="chk-focus" type="checkbox" checked /> Focus</label>
+      <label><input id="chk-degree-size" type="checkbox" checked /> Degree Size</label>
 
       <button id="btn-fit">Zoom to Fit</button>
       <button id="btn-regen">Regenerate</button>
@@ -212,6 +214,8 @@
     const chkNodeLabels = document.getElementById('chk-node-labels');
     const chkEdgeLabels = document.getElementById('chk-edge-labels');
     const chkArrows = document.getElementById('chk-arrows');
+    const chkFocus = document.getElementById('chk-focus');
+    const chkDegreeSize = document.getElementById('chk-degree-size');
     const btn2d = document.getElementById('btn-2d');
     const btn3d = document.getElementById('btn-3d');
     const btnFit = document.getElementById('btn-fit');
@@ -227,6 +231,8 @@
       showNodeLabels: chkNodeLabels.checked,
       showEdgeLabels: chkEdgeLabels.checked,
       showArrows: chkArrows.checked,
+      focusOnHover: chkFocus.checked,
+      nodeSizeByDegree: chkDegreeSize.checked,
       onNodeClick: (node) => console.log('Clicked node:', node),
       onLinkClick: (link) => console.log('Clicked link:', link),
     });
@@ -237,9 +243,9 @@
       const result = generateSyntheticCypherResult(count);
       visualizer.render(result);
       const elapsed = performance.now() - t0;
-      const extracted = visualizer.extractGraphData(result.rows);
+      const stats = visualizer.getStats();
       statRender.textContent = `${elapsed.toFixed(1)} ms`;
-      statCounts.textContent = `${extracted.nodes.length.toLocaleString()}N / ${extracted.links.length.toLocaleString()}E`;
+      statCounts.textContent = `${stats.nodes.toLocaleString()}N / ${stats.links.toLocaleString()}E`;
     }
 
     btn2d.addEventListener('click', () => {
@@ -261,6 +267,8 @@
         showNodeLabels: chkNodeLabels.checked,
         showEdgeLabels: chkEdgeLabels.checked,
         showArrows: chkArrows.checked,
+        focusOnHover: chkFocus.checked,
+        nodeSizeByDegree: chkDegreeSize.checked,
       });
     };
 
@@ -269,6 +277,8 @@
     chkNodeLabels.addEventListener('change', syncOptions);
     chkEdgeLabels.addEventListener('change', syncOptions);
     chkArrows.addEventListener('change', syncOptions);
+    chkFocus.addEventListener('change', syncOptions);
+    chkDegreeSize.addEventListener('change', syncOptions);
     sizeSelect.addEventListener('change', loadGraph);
     btnRegen.addEventListener('click', loadGraph);
     btnFit.addEventListener('click', () => visualizer.zoomToFit(400, 40));

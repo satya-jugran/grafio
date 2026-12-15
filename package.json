@@ -10,7 +10,7 @@
     "build:browser": "cd browser && npm run build:all",
     "build:visualizer": "cd visualizer && npm run build:all",
     "build:all": "npm run build:prod && npm run build:browser && npm run build:visualizer",
-    "typecheck": "tsc -p tsconfig.test.json --noEmit",
+    "typecheck": "tsc -p tsconfig.test.json --noEmit && tsc -p tests/visualizer/tsconfig.json --noEmit",
     "clean": "rimraf dist",
     "test": "jest",
     "test:coverage": "jest --coverage --coverageReporters=text-summary --coverageReporters=html",

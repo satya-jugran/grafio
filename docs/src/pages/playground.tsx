@@ -16,16 +16,22 @@ function VisualizerComponent({
   isBrowser,
   showNodeLabels,
   showEdgeLabels,
+  visualizerHandleRef,
+  onGraphStats,
   onNodeClick,
-  onLinkClick 
+  onLinkClick,
+  onSelectionChange,
 }: { 
   mode: '2d' | '3d', 
   lastQueryResult: any, 
   isBrowser: boolean,
   showNodeLabels: boolean,
   showEdgeLabels: boolean,
+  visualizerHandleRef: React.MutableRefObject<any>,
+  onGraphStats: (stats: { nodes: number; links: number }) => void,
   onNodeClick: (node: any) => void,
-  onLinkClick: (link: any) => void
+  onLinkClick: (link: any) => void,
+  onSelectionChange: (node: any | null) => void,
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const visualizerRef = useRef<any>(null);
@@ -34,16 +40,20 @@ function VisualizerComponent({
     lastQueryResult,
     showNodeLabels,
     showEdgeLabels,
+    onGraphStats,
     onNodeClick,
     onLinkClick,
+    onSelectionChange,
   });
   latestPropsRef.current = {
     mode,
     lastQueryResult,
     showNodeLabels,
     showEdgeLabels,
+    onGraphStats,
     onNodeClick,
     onLinkClick,
+    onSelectionChange,
   };
 
   useEffect(() => {
@@ -52,7 +62,7 @@ function VisualizerComponent({
       import('@grafio/visualizer').then(({ CypherVisualizer }) => {
         if (!isMounted || !containerRef.current) return;
         const current = latestPropsRef.current;
-        visualizerRef.current = new CypherVisualizer(containerRef.current, { 
+        const instance = new CypherVisualizer(containerRef.current, { 
           mode: current.mode, 
           theme: 'auto',
           showArrows: true,
@@ -60,9 +70,13 @@ function VisualizerComponent({
           showEdgeLabels: current.showEdgeLabels,
           onNodeClick: (node: any) => latestPropsRef.current.onNodeClick(node),
           onLinkClick: (link: any) => latestPropsRef.current.onLinkClick(link),
+          onSelectionChange: (node: any | null) => latestPropsRef.current.onSelectionChange(node),
         });
+        visualizerRef.current = instance;
+        visualizerHandleRef.current = instance;
         if (current.lastQueryResult) {
-          visualizerRef.current.render(current.lastQueryResult);
+          instance.render(current.lastQueryResult);
+          latestPropsRef.current.onGraphStats(instance.getStats());
         }
       });
       
@@ -71,6 +85,7 @@ function VisualizerComponent({
         if (visualizerRef.current) {
           visualizerRef.current.destroy();
           visualizerRef.current = null;
+          visualizerHandleRef.current = null;
         }
       };
     }
@@ -94,6 +109,7 @@ function VisualizerComponent({
   useEffect(() => {
     if (visualizerRef.current && lastQueryResult) {
       visualizerRef.current.render(lastQueryResult);
+      latestPropsRef.current.onGraphStats(visualizerRef.current.getStats());
     }
   }, [lastQueryResult]);
 
@@ -117,6 +133,8 @@ export default function Playground() {
   const [visualizerMode, setVisualizerMode] = useState<'2d' | '3d'>('2d');
   const [lastQueryResult, setLastQueryResult] = useState<any>(null);
   const [selectedElement, setSelectedElement] = useState<any>(null);
+  const visualizerHandleRef = useRef<any>(null);
+  const [graphStats, setGraphStats] = useState<{ nodes: number; links: number } | null>(null);
   const [showNodeLabels, setShowNodeLabels] = useState<boolean>(true);
   const [showEdgeLabels, setShowEdgeLabels] = useState<boolean>(true);
   const [initStatus, setInitStatus] = useState<{message: string, type: 'success' | 'error'} | null>(null);
@@ -298,6 +316,11 @@ export default function Playground() {
                 <div className={styles.panelHeader} style={{ flexShrink: 0 }}>
                   <div style={{ display: 'flex', gap: '1rem', alignItems: 'center' }}>
                     <span>Response Data Visualisation</span>
+                    {graphStats && (
+                      <span style={{ fontSize: '0.8em', color: 'var(--ifm-color-emphasis-600)' }}>
+                        {graphStats.nodes.toLocaleString()} nodes · {graphStats.links.toLocaleString()} edges
+                      </span>
+                    )}
                     <label style={{ display: 'flex', alignItems: 'center', fontSize: '0.85em', gap: '0.25rem', cursor: 'pointer' }}>
                       <input 
                         type="checkbox" 
@@ -316,6 +339,10 @@ export default function Playground() {
                     </label>
                   </div>
                   <div>
+                    <button
+                      className="button button--sm button--secondary margin-right--sm"
+                      onClick={() => visualizerHandleRef.current?.zoomToFit(400, 40)}
+                    >Zoom to Fit</button>
                     <button 
                       className={`button button--sm margin-right--sm ${visualizerMode === '2d' ? 'button--primary' : 'button--secondary'}`} 
                       onClick={() => setVisualizerMode('2d')}
@@ -339,8 +366,17 @@ export default function Playground() {
                         isBrowser={isBrowser}
                         showNodeLabels={showNodeLabels}
                         showEdgeLabels={showEdgeLabels}
+                        visualizerHandleRef={visualizerHandleRef}
+                        onGraphStats={setGraphStats}
                         onNodeClick={(node) => setSelectedElement({ type: 'Node', data: node })}
                         onLinkClick={(link) => setSelectedElement({ type: 'Edge', data: link })}
+                        onSelectionChange={(node) => {
+                          if (node) {
+                            setSelectedElement({ type: 'Node', data: node });
+                          } else {
+                            setSelectedElement((prev: any) => (prev?.type === 'Node' ? null : prev));
+                          }
+                        }}
                       />
                     )}
                   </Panel>
@@ -353,7 +389,10 @@ export default function Playground() {
                           <button 
                             className="button button--sm button--secondary" 
                             style={{ padding: '0.1rem 0.4rem', fontSize: '0.7em' }}
-                            onClick={() => setSelectedElement(null)}
+                            onClick={() => {
+                              setSelectedElement(null);
+                              visualizerHandleRef.current?.clearSelection();
+                            }}
                           >
                             Clear
                           </button>

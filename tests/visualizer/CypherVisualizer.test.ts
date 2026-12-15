@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { extractGraphData } from '../../visualizer/src/extractGraphData';
 import {
+  EMPTY_FOCUS_NEIGHBORHOOD,
+  computeFocusNeighborhood,
+} from '../../visualizer/src/focusState';
+import {
   LabelCollisionGrid,
   TextWidthCache,
   formatEdgeLabel,
@@ -8,8 +12,21 @@ import {
   resolveRawNodeDisplayLabel,
   truncateLabel,
 } from '../../visualizer/src/labelEngine';
+import {
+  OverlayLabelLayer,
+  multiplyMat4ColumnMajor,
+  projectWorld3DToScreen,
+  renderOverlayLabelsToContext,
+  type OverlayCanvasContextLike,
+} from '../../visualizer/src/overlayLabels';
 import { computePhysicsPreset } from '../../visualizer/src/physicsPresets';
-import { getContrastTextColor, getThemeTokens, hexToRgba } from '../../visualizer/src/theme';
+import {
+  DARK_THEME_TOKENS,
+  LIGHT_THEME_TOKENS,
+  getContrastTextColor,
+  getThemeTokens,
+  hexToRgba,
+} from '../../visualizer/src/theme';
 import { CypherVisualizer } from '../../visualizer/src/index';
 import type { VisualizerLink, VisualizerNode } from '../../visualizer/src/types';
 
@@ -29,6 +46,13 @@ interface MockGraphInstance {
   rendererConfig?: { antialias?: boolean; powerPreference?: string };
   chargeForce: MockForceControl;
   linkForce: MockForceControl;
+  mockCamera: {
+    position: { x: number; y: number; z: number };
+    quaternion: { x: number; y: number; z: number; w: number };
+    projectionMatrix: { elements: number[] };
+    matrixWorldInverse: { elements: number[] };
+    updateMatrixWorld: AnyMock;
+  };
   width: AnyMock;
   height: AnyMock;
   backgroundColor: AnyMock;
@@ -37,10 +61,16 @@ interface MockGraphInstance {
   nodeColor: AnyMock;
   nodeLabel: AnyMock;
   linkColor: AnyMock;
+  linkWidth: AnyMock;
   linkLabel: AnyMock;
   linkCurvature: AnyMock;
   onNodeClick: AnyMock;
+  onNodeHover: AnyMock;
+  onNodeDrag: AnyMock;
+  onNodeDragEnd: AnyMock;
   onLinkClick: AnyMock;
+  onBackgroundClick: AnyMock;
+  onEngineTick: AnyMock;
   graphData: AnyMock;
   autoPauseRedraw: AnyMock;
   warmupTicks: AnyMock;
@@ -52,25 +82,28 @@ interface MockGraphInstance {
   d3ReheatSimulation: AnyMock;
   forceEngine: AnyMock;
   nodeResolution: AnyMock;
-  nodeThreeObjectExtend: AnyMock;
-  nodeThreeObject: AnyMock;
-  linkThreeObjectExtend: AnyMock;
-  linkThreeObject: AnyMock;
-  linkPositionUpdate: AnyMock;
   linkDirectionalArrowLength: AnyMock;
   linkDirectionalArrowRelPos: AnyMock;
   linkDirectionalArrowColor: AnyMock;
   linkDirectionalArrowResolution: AnyMock;
   onRenderFramePost: AnyMock;
   screen2GraphCoords: AnyMock;
+  graph2ScreenCoords: AnyMock;
+  camera: AnyMock;
   zoomToFit: AnyMock;
   refresh: AnyMock;
   _destructor: AnyMock;
 }
 
+const IDENTITY_MAT4 = [
+  1, 0, 0, 0,
+  0, 1, 0, 0,
+  0, 0, 1, 0,
+  0, 0, 0, 1,
+];
+
 const created2DInstances: MockGraphInstance[] = [];
 const created3DInstances: MockGraphInstance[] = [];
-let spriteTextCreations = 0;
 
 let gate2D: Promise<void> | null = null;
 let gate3D: Promise<void> | null = null;
@@ -98,14 +131,23 @@ function createMockGraphInstance(
   };
   linkForce.distance.mockReturnValue(linkForce);
 
+  const mockCamera = {
+    position: { x: 0, y: 0, z: 200 },
+    quaternion: { x: 0, y: 0, z: 0, w: 1 },
+    projectionMatrix: { elements: IDENTITY_MAT4.slice() },
+    matrixWorldInverse: { elements: IDENTITY_MAT4.slice() },
+    updateMatrixWorld: jest.fn(),
+  };
+
   const inst = {
     kind,
     rendererConfig,
     chargeForce,
     linkForce,
+    mockCamera,
   } as unknown as MockGraphInstance;
 
-  const chainable = () => jest.fn(() => inst);
+  const chainable = (): AnyMock => jest.fn(() => inst);
 
   inst.width = chainable();
   inst.height = chainable();
@@ -115,10 +157,16 @@ function createMockGraphInstance(
   inst.nodeColor = chainable();
   inst.nodeLabel = chainable();
   inst.linkColor = chainable();
+  inst.linkWidth = chainable();
   inst.linkLabel = chainable();
   inst.linkCurvature = chainable();
   inst.onNodeClick = chainable();
+  inst.onNodeHover = chainable();
+  inst.onNodeDrag = chainable();
+  inst.onNodeDragEnd = chainable();
   inst.onLinkClick = chainable();
+  inst.onBackgroundClick = chainable();
+  inst.onEngineTick = chainable();
   inst.graphData = chainable();
   inst.autoPauseRedraw = chainable();
   inst.warmupTicks = chainable();
@@ -134,17 +182,14 @@ function createMockGraphInstance(
   inst.d3ReheatSimulation = chainable();
   inst.forceEngine = chainable();
   inst.nodeResolution = chainable();
-  inst.nodeThreeObjectExtend = chainable();
-  inst.nodeThreeObject = chainable();
-  inst.linkThreeObjectExtend = chainable();
-  inst.linkThreeObject = chainable();
-  inst.linkPositionUpdate = chainable();
   inst.linkDirectionalArrowLength = chainable();
   inst.linkDirectionalArrowRelPos = chainable();
   inst.linkDirectionalArrowColor = chainable();
   inst.linkDirectionalArrowResolution = chainable();
   inst.onRenderFramePost = chainable();
   inst.screen2GraphCoords = jest.fn((x: number, y: number) => ({ x, y }));
+  inst.graph2ScreenCoords = jest.fn((x: number, y: number) => ({ x: x + 400, y: 300 - y }));
+  inst.camera = jest.fn(() => mockCamera);
   inst.zoomToFit = chainable();
   inst.refresh = chainable();
   inst._destructor = jest.fn();
@@ -166,21 +211,6 @@ const mockForceGraph3D = jest.fn(
       return inst;
     },
 );
-
-class MockSpriteText {
-  public text: string;
-  public color = '#ffffff';
-  public textHeight = 4;
-  public backgroundColor?: string | false;
-  public padding?: number;
-  public borderRadius?: number;
-  public position = { x: 0, y: 0, z: 0 };
-
-  constructor(text = '') {
-    this.text = text;
-    spriteTextCreations++;
-  }
-}
 
 jest.mock(
   'force-graph',
@@ -219,15 +249,6 @@ jest.mock(
   { virtual: true },
 );
 
-jest.mock(
-  'three-spritetext',
-  () => ({
-    __esModule: true,
-    default: MockSpriteText,
-  }),
-  { virtual: true },
-);
-
 async function flushMicrotasks(ticks = 6): Promise<void> {
   for (let i = 0; i < ticks; i++) {
     await Promise.resolve();
@@ -242,7 +263,7 @@ function createDeferred(): { promise: Promise<void>; resolve: () => void } {
   return { promise, resolve };
 }
 
-function makeMediumResult(nodeCount: number, linkCount: number) {
+function makeSyntheticResult(nodeCount: number, linkCount: number) {
   const nodes = Array.from({ length: nodeCount }, (_, i) => ({
     id: `n${i}`,
     labels: ['NodeType'],
@@ -265,6 +286,41 @@ function makeMediumResult(nodeCount: number, linkCount: number) {
     });
   }
   return { rows };
+}
+
+function createMockOverlayCtx(): {
+  ctx: OverlayCanvasContextLike;
+  drawnTexts: string[];
+  clearCount: () => number;
+} {
+  const drawnTexts: string[] = [];
+  let clears = 0;
+  const ctx: OverlayCanvasContextLike = {
+    font: '',
+    fillStyle: '',
+    strokeStyle: '',
+    lineWidth: 1,
+    textAlign: '',
+    textBaseline: '',
+    save: jest.fn(),
+    restore: jest.fn(),
+    setTransform: jest.fn(),
+    clearRect: jest.fn(() => {
+      clears++;
+    }),
+    beginPath: jest.fn(),
+    moveTo: jest.fn(),
+    lineTo: jest.fn(),
+    quadraticCurveTo: jest.fn(),
+    closePath: jest.fn(),
+    fill: jest.fn(),
+    stroke: jest.fn(),
+    measureText: jest.fn((t: string) => ({ width: t.length * 6 })),
+    fillText: jest.fn((t: string) => {
+      drawnTexts.push(t);
+    }),
+  };
+  return { ctx, drawnTexts, clearCount: () => clears };
 }
 
 describe('@grafio/visualizer extractGraphData', () => {
@@ -391,16 +447,12 @@ describe('@grafio/visualizer extractGraphData', () => {
       { r: { id: 'e5', sourceId: 'a', targetId: 'c', type: 'CALLS', properties: {} } },
     ]);
 
-    // Bidirectional a->b and b->a get matching signs so they arc to opposite sides
     expect(result.links[0].curvature).toBe(-0.17);
     expect(result.links[1].curvature).toBe(-0.17);
-
-    // Three same-direction parallel edges a->c fan symmetrically (-0.24, 0, +0.24)
     expect(result.links[2].curvature).toBe(-0.24);
     expect(result.links[3].curvature).toBe(0);
     expect(result.links[4].curvature).toBe(0.24);
 
-    // Node 'a' has degree 5 (hubRank 0), 'c' has degree 3 (hubRank 1), 'b' has degree 2 (hubRank 2)
     const byId = new Map(result.nodes.map((n) => [n.id, n]));
     expect(byId.get('a')?.hubRank).toBe(0);
     expect(byId.get('c')?.hubRank).toBe(1);
@@ -408,7 +460,7 @@ describe('@grafio/visualizer extractGraphData', () => {
   });
 });
 
-describe('@grafio/visualizer labelEngine', () => {
+describe('@grafio/visualizer labelEngine & focusState', () => {
   it('resolves display labels in priority order: name -> title -> label -> id', () => {
     expect(resolveRawNodeDisplayLabel('id1', {
       id: 'id1',
@@ -469,11 +521,8 @@ describe('@grafio/visualizer labelEngine', () => {
   it('prevents overlapping rectangles in LabelCollisionGrid and resets cleanly', () => {
     const grid = new LabelCollisionGrid(64);
     expect(grid.tryPlace(10, 10, 80, 20, 4)).toBe(true);
-    // Overlapping box rejected
     expect(grid.tryPlace(50, 15, 80, 20, 4)).toBe(false);
-    // Box violating padding rejected
     expect(grid.tryPlace(92, 10, 50, 20, 4)).toBe(false);
-    // Non-overlapping box accepted
     expect(grid.tryPlace(100, 10, 50, 20, 4)).toBe(true);
     expect(grid.count).toBe(2);
 
@@ -495,28 +544,132 @@ describe('@grafio/visualizer labelEngine', () => {
     expect(cache.getWidth('Alice', 5, '500:sans', measure)).toBe(15);
     expect(calls).toBe(1);
   });
+
+  it('computes 1-hop focus neighborhood with hover taking precedence over selection', () => {
+    const data = extractGraphData([
+      { r: { id: 'e1', sourceId: 'a', targetId: 'b', type: 'KNOWS', properties: {} } },
+      { r: { id: 'e2', sourceId: 'b', targetId: 'c', type: 'LIKES', properties: {} } },
+    ]);
+
+    expect(computeFocusNeighborhood(null, null, data, true)).toBe(EMPTY_FOCUS_NEIGHBORHOOD);
+    expect(computeFocusNeighborhood('a', null, data, false)).toBe(EMPTY_FOCUS_NEIGHBORHOOD);
+
+    const selectedOnly = computeFocusNeighborhood(null, 'a', data, true);
+    expect(selectedOnly.activeNodeId).toBe('a');
+    expect(selectedOnly.highlightedNodeIds).toEqual(new Set(['a', 'b']));
+    expect(selectedOnly.highlightedLinkIds).toEqual(new Set(['e1']));
+
+    const hoverOverridesSelection = computeFocusNeighborhood('b', 'a', data, true);
+    expect(hoverOverridesSelection.activeNodeId).toBe('b');
+    expect(hoverOverridesSelection.highlightedNodeIds).toEqual(new Set(['a', 'b', 'c']));
+    expect(hoverOverridesSelection.highlightedLinkIds).toEqual(new Set(['e1', 'e2']));
+  });
+});
+
+describe('@grafio/visualizer overlayLabels', () => {
+  it('projects in-frustum 3D coordinates and rejects behind-camera / clipped points', () => {
+    const out = new Float64Array(16);
+    // Perspective-like matrix: w = -z (camera looking down -Z), x' = x, y' = y, z' = -z
+    const proj = [
+      1, 0, 0, 0,
+      0, 1, 0, 0,
+      0, 0, -0.5, -1,
+      0, 0, 0, 0,
+    ];
+    multiplyMat4ColumnMajor(proj, IDENTITY_MAT4, out);
+
+    // Point in front of camera (z = -2 => cw = 2, ndcX = 0.5, ndcY = 0, ndcZ = 0.5)
+    const visible = projectWorld3DToScreen(1, 0, -2, out, 800, 600);
+    expect(visible).not.toBeNull();
+    expect(visible!.x).toBeCloseTo(600, 5);
+    expect(visible!.y).toBeCloseTo(300, 5);
+
+    // Point behind camera (z = +2 => cw = -2 <= 0) must be culled
+    expect(projectWorld3DToScreen(0, 0, 2, out, 800, 600)).toBeNull();
+
+    // Point way outside frustum (ndcX = 5) must be culled
+    expect(projectWorld3DToScreen(10, 0, -2, out, 800, 600)).toBeNull();
+  });
+
+  it('prioritizes focused node + 1-hop neighbors, reveals labels on focus, and culls overlaps', () => {
+    const data = extractGraphData([
+      {
+        a: { id: 'a', labels: ['Person'], properties: { name: 'Alice_Focused_Long_Name_For_Full_Display' } },
+        b: { id: 'b', labels: ['Person'], properties: { name: 'Bob_Neighbor' } },
+        r: { id: 'e1', sourceId: 'a', targetId: 'b', type: 'KNOWS', properties: {} },
+      },
+      {
+        c: { id: 'c', labels: ['Person'], properties: { name: 'Carol_Unrelated' } },
+      },
+    ]);
+
+    const positions = new Map<string, { x: number; y: number }>([
+      ['a', { x: 200, y: 200 }],
+      ['b', { x: 420, y: 200 }],
+      ['c', { x: 600, y: 200 }],
+    ]);
+    const nodeById = new Map(data.nodes.map((n) => [n.id, n]));
+    const focus = computeFocusNeighborhood('a', null, data, true);
+    const grid = new LabelCollisionGrid(64);
+    const cache = new TextWidthCache(100);
+    const { ctx, drawnTexts } = createMockOverlayCtx();
+
+    // Even with showNodeLabels: false and showEdgeLabels: false, focusing 'a' reveals 'a', neighbor 'b', and incident edge 'KNOWS'
+    const result = renderOverlayLabelsToContext(ctx, grid, cache, {
+      width: 800,
+      height: 600,
+      dpr: 2,
+      nodesByHubRank: data.nodes,
+      links: data.links,
+      nodeById,
+      focus,
+      showNodeLabels: false,
+      showEdgeLabels: false,
+      maxNodeLabels: 50,
+      maxEdgeLabels: 20,
+      themeTokens: DARK_THEME_TOKENS,
+      fontFamily: 'sans-serif',
+      getNodeLabel: (n) => formatNodeLabel(n, undefined, 16),
+      getEdgeLabel: (l) => formatEdgeLabel(l, undefined, 16),
+      getNodeColor: () => '#3b82f6',
+      projectNode: (n) => positions.get(n.id) ?? null,
+      projectLink: () => ({ midX: 310, midY: 160, screenLength: 220 }),
+    });
+
+    expect(result.placedNodeLabels).toBe(2);
+    expect(result.placedEdgeLabels).toBe(1);
+    // Active node gets full untruncated label; unrelated 'Carol' is suppressed during focus
+    expect(drawnTexts).toEqual([
+      'Alice_Focused_Long_Name_For_Full_Display',
+      'Bob_Neighbor',
+      'KNOWS',
+    ]);
+  });
 });
 
 describe('@grafio/visualizer physicsPresets & theme', () => {
-  it('adapts simulation presets by graph volume and performanceMode', () => {
+  it('adapts simulation presets and overlay budgets by graph volume and performanceMode', () => {
     const small = computePhysicsPreset(80, 100, 'auto', 'auto');
     expect(small.tier).toBe('small');
     expect(small.forceEngine3D).toBe('d3');
     expect(small.autoSuppressEdgeLabels).toBe(false);
-    expect(small.maxEdgeSpriteLabels3D).toBe(150);
+    expect(small.maxOverlayLabels3D).toBe(180);
+    expect(small.maxOverlayEdgeLabels3D).toBe(80);
 
     const medium = computePhysicsPreset(400, 700, 'auto', 'auto');
     expect(medium.tier).toBe('medium');
     expect(medium.forceEngine3D).toBe('ngraph');
     expect(medium.warmupTicks).toBeGreaterThan(small.warmupTicks);
-    expect(medium.maxEdgeSpriteLabels3D).toBe(80);
+    expect(medium.maxOverlayLabels3D).toBe(120);
+    expect(medium.maxOverlayEdgeLabels3D).toBe(50);
 
     const large = computePhysicsPreset(2000, 4000, 'auto', 'auto');
     expect(large.tier).toBe('large');
     expect(large.antialias3D).toBe(false);
     expect(large.autoSuppressEdgeLabels).toBe(true);
     expect(large.cooldownTime).toBeLessThan(small.cooldownTime);
-    expect(large.maxEdgeSpriteLabels3D).toBe(40);
+    expect(large.maxOverlayLabels3D).toBe(80);
+    expect(large.maxOverlayEdgeLabels3D).toBe(30);
 
     const qualityLarge = computePhysicsPreset(1200, 2000, 'quality', 'd3');
     expect(qualityLarge.tier).toBe('small');
@@ -533,25 +686,34 @@ describe('@grafio/visualizer physicsPresets & theme', () => {
   });
 });
 
-describe('@grafio/visualizer CypherVisualizer lifecycle & options', () => {
+describe('@grafio/visualizer CypherVisualizer lifecycle, focus, theme observer & 3D overlay', () => {
   const originalGlobals = {
     window: (globalThis as Record<string, unknown>).window,
+    document: (globalThis as Record<string, unknown>).document,
     ResizeObserver: (globalThis as Record<string, unknown>).ResizeObserver,
+    MutationObserver: (globalThis as Record<string, unknown>).MutationObserver,
     requestAnimationFrame: (globalThis as Record<string, unknown>).requestAnimationFrame,
     cancelAnimationFrame: (globalThis as Record<string, unknown>).cancelAnimationFrame,
   };
 
   let resizeObserveSpy: AnyMock;
   let resizeDisconnectSpy: AnyMock;
+  let mutationCallback: (() => void) | null;
+  let mutationDisconnectSpy: AnyMock;
+  let mediaListeners: Set<() => void>;
+  let currentDocTheme: string | null;
+  let prefersDarkScheme: boolean;
   let rafCallbacks: Map<number, FrameRequestCallback>;
   let nextRafId: number;
   let cancelRafSpy: AnyMock;
   let mockContainer: HTMLElement;
+  let overlayCanvasCtx: ReturnType<typeof createMockOverlayCtx>;
+  let appendedChildren: unknown[];
+  let computedPositions: WeakMap<object, string>;
 
   beforeEach(() => {
     created2DInstances.length = 0;
     created3DInstances.length = 0;
-    spriteTextCreations = 0;
     gate2D = null;
     gate3D = null;
     fail2DImport = false;
@@ -560,19 +722,74 @@ describe('@grafio/visualizer CypherVisualizer lifecycle & options', () => {
 
     resizeObserveSpy = jest.fn();
     resizeDisconnectSpy = jest.fn();
+    mutationCallback = null;
+    mutationDisconnectSpy = jest.fn();
+    mediaListeners = new Set();
+    currentDocTheme = 'light';
+    prefersDarkScheme = false;
     rafCallbacks = new Map();
     nextRafId = 1;
     cancelRafSpy = jest.fn((id: number) => {
       rafCallbacks.delete(id);
     });
+    overlayCanvasCtx = createMockOverlayCtx();
+    appendedChildren = [];
+    computedPositions = new WeakMap();
 
     class MockResizeObserver {
       public observe = resizeObserveSpy;
       public disconnect = resizeDisconnectSpy;
     }
 
-    (globalThis as Record<string, unknown>).window = {};
+    class MockMutationObserver {
+      constructor(cb: () => void) {
+        mutationCallback = cb;
+      }
+      public observe = jest.fn();
+      public disconnect = mutationDisconnectSpy;
+    }
+
+    (globalThis as Record<string, unknown>).window = {
+      devicePixelRatio: 2,
+      getComputedStyle: jest.fn((el: Record<string, unknown>) => ({
+        position: computedPositions.get(el) ?? ((el.style as Record<string, string>)?.position || 'static'),
+        backgroundColor: 'rgba(0, 0, 0, 0)',
+      })),
+      matchMedia: jest.fn(() => ({
+        get matches() {
+          return prefersDarkScheme;
+        },
+        addEventListener: (_ev: string, fn: () => void) => mediaListeners.add(fn),
+        removeEventListener: (_ev: string, fn: () => void) => mediaListeners.delete(fn),
+      })),
+    };
+
+    (globalThis as Record<string, unknown>).document = {
+      documentElement: {
+        getAttribute: (name: string) => (name === 'data-theme' ? currentDocTheme : null),
+        classList: { contains: () => false },
+      },
+      createElement: (tag: string) => {
+        if (tag === 'canvas') {
+          const canvasEl: Record<string, unknown> = {
+            width: 0,
+            height: 0,
+            style: {},
+            attributes: {} as Record<string, string>,
+            parentNode: null,
+            setAttribute: function (k: string, v: string) {
+              (this.attributes as Record<string, string>)[k] = v;
+            },
+            getContext: () => overlayCanvasCtx.ctx,
+          };
+          return canvasEl;
+        }
+        return { style: {} };
+      },
+    };
+
     (globalThis as Record<string, unknown>).ResizeObserver = MockResizeObserver;
+    (globalThis as Record<string, unknown>).MutationObserver = MockMutationObserver;
     (globalThis as Record<string, unknown>).requestAnimationFrame = jest.fn(
       (cb: FrameRequestCallback) => {
         const id = nextRafId++;
@@ -586,7 +803,19 @@ describe('@grafio/visualizer CypherVisualizer lifecycle & options', () => {
       clientWidth: 800,
       clientHeight: 600,
       innerHTML: '',
+      style: {},
       parentElement: null,
+      appendChild: (child: Record<string, unknown>) => {
+        child.parentNode = mockContainer;
+        appendedChildren.push(child);
+        return child;
+      },
+      removeChild: (child: Record<string, unknown>) => {
+        const idx = appendedChildren.indexOf(child);
+        if (idx >= 0) appendedChildren.splice(idx, 1);
+        child.parentNode = null;
+        return child;
+      },
     } as unknown as HTMLElement;
   });
 
@@ -601,7 +830,15 @@ describe('@grafio/visualizer CypherVisualizer lifecycle & options', () => {
     jest.restoreAllMocks();
   });
 
-  it('calls _destructor on the previous instance when setMode switches 2D <-> 3D', async () => {
+  function runOneRafTick(): void {
+    const entries = Array.from(rafCallbacks.entries());
+    rafCallbacks.clear();
+    for (const [, cb] of entries) {
+      cb(16);
+    }
+  }
+
+  it('calls _destructor on the previous instance when setMode switches 2D <-> 3D and cleans up overlay', async () => {
     const viz = new CypherVisualizer(mockContainer, { mode: '2d', theme: 'dark' });
     await flushMicrotasks();
 
@@ -614,12 +851,14 @@ describe('@grafio/visualizer CypherVisualizer lifecycle & options', () => {
 
     expect(first2D._destructor).toHaveBeenCalledTimes(1);
     expect(created3DInstances).toHaveLength(1);
+    expect(appendedChildren).toHaveLength(1); // 3D overlay canvas mounted
     const first3D = created3DInstances[0];
 
     viz.setMode('2d');
     await flushMicrotasks();
 
     expect(first3D._destructor).toHaveBeenCalledTimes(1);
+    expect(appendedChildren).toHaveLength(0); // 3D overlay canvas removed cleanly
     expect(created2DInstances).toHaveLength(2);
 
     viz.destroy();
@@ -635,17 +874,14 @@ describe('@grafio/visualizer CypherVisualizer lifecycle & options', () => {
     const deferred3D = createDeferred();
     gate3D = deferred3D.promise;
 
-    // Trigger 3D import (stays pending), then immediately switch back to 2D
     viz.setMode('3d');
     viz.setMode('2d');
     await flushMicrotasks();
 
-    // Only the new 2D instance should exist; old 2D was destroyed
     expect(created2DInstances[0]._destructor).toHaveBeenCalledTimes(1);
     expect(created2DInstances).toHaveLength(2);
     expect(created3DInstances).toHaveLength(0);
 
-    // Now resolve the stale 3D import — it MUST be discarded
     gate3D = null;
     deferred3D.resolve();
     await flushMicrotasks();
@@ -717,7 +953,6 @@ describe('@grafio/visualizer CypherVisualizer lifecycle & options', () => {
     expect(inst._destructor).not.toHaveBeenCalled();
     expect(inst.d3ReheatSimulation).not.toHaveBeenCalled();
 
-    // Changing performanceMode from auto (small) -> fast (medium) must re-apply physics and reheat
     inst.d3AlphaDecay.mockClear();
     inst.chargeForce.strength.mockClear();
     viz.updateOptions({ performanceMode: 'fast' });
@@ -731,7 +966,7 @@ describe('@grafio/visualizer CypherVisualizer lifecycle & options', () => {
     viz.destroy();
   });
 
-  it('re-initializes 3D instance when forceEngine or antialias3D changes via updateOptions and skips redundant refresh on render()', async () => {
+  it('re-initializes 3D instance when forceEngine or antialias3D changes and avoids linkWidth cylinders in 3D', async () => {
     const viz = new CypherVisualizer(mockContainer, {
       mode: '3d',
       theme: 'dark',
@@ -742,13 +977,11 @@ describe('@grafio/visualizer CypherVisualizer lifecycle & options', () => {
     expect(created3DInstances).toHaveLength(1);
     const first3D = created3DInstances[0];
 
-    // Medium graph (400 nodes) -> auto picks ngraph + antialias true
-    viz.render(makeMediumResult(400, 600));
-    // render() must NOT invoke refresh() before graphData()
+    viz.render(makeSyntheticResult(400, 600));
     expect(first3D.refresh).not.toHaveBeenCalled();
     expect(first3D.forceEngine).toHaveBeenLastCalledWith('ngraph');
+    expect(first3D.linkWidth).not.toHaveBeenCalled();
 
-    // Switching forceEngine to d3 triggers a clean 3D re-init
     viz.updateOptions({ forceEngine: 'd3' });
     await flushMicrotasks();
 
@@ -758,7 +991,6 @@ describe('@grafio/visualizer CypherVisualizer lifecycle & options', () => {
     expect(second3D.forceEngine).toHaveBeenLastCalledWith('d3');
     expect(second3D.rendererConfig?.antialias).toBe(true);
 
-    // Switching performanceMode to fast on 400 nodes moves tier medium -> large (antialias true -> false)
     viz.updateOptions({ performanceMode: 'fast' });
     await flushMicrotasks();
 
@@ -770,54 +1002,400 @@ describe('@grafio/visualizer CypherVisualizer lifecycle & options', () => {
     viz.destroy();
   });
 
-  it('strictly caps 3D edge SpriteText instances to maxEdgeSpriteLabels3D and positions curved links along __curve', async () => {
+  it('enables degree-based node sizing by default and supports focus dimming + click selection + clearSelection', async () => {
+    const viz = new CypherVisualizer(mockContainer, {
+      mode: '2d',
+      theme: 'light',
+      showNodeLabels: false,
+    });
+    await flushMicrotasks();
+
+    viz.render({
+      rows: [
+        {
+          a: { id: 'a', labels: ['Person'], properties: { name: 'Alice' } },
+          b: { id: 'b', labels: ['Person'], properties: { name: 'Bob' } },
+          r: { id: 'e1', sourceId: 'a', targetId: 'b', type: 'KNOWS', properties: {} },
+        },
+        {
+          c: { id: 'c', labels: ['Person'], properties: { name: 'Carol' } },
+          d: { id: 'd', labels: ['Person'], properties: { name: 'Dave' } },
+          r2: { id: 'e2', sourceId: 'c', targetId: 'd', type: 'WORKS_WITH', properties: {} },
+        },
+      ],
+    });
+
+    const inst2D = created2DInstances[0];
+    const passed = inst2D.graphData.mock.calls[0][0] as {
+      nodes: VisualizerNode[];
+      links: VisualizerLink[];
+    };
+    const [nodeA, , nodeC] = passed.nodes;
+    const [linkE1, linkE2] = passed.links;
+
+    // Default degree-based sizing scales nodeVal > 1 for connected nodes
+    const nodeValFn = inst2D.nodeVal.mock.calls[inst2D.nodeVal.mock.calls.length - 1][0] as (
+      n: VisualizerNode,
+    ) => number;
+    expect(nodeValFn(nodeA)).toBeGreaterThan(1);
+
+    // Hover nodeA -> nodeC is dimmed to rgba(..., 0.16), linkE1 is highlighted & widened
+    const onNodeHover = inst2D.onNodeHover.mock.calls[0][0] as (n: VisualizerNode | null) => void;
+    onNodeHover(nodeA);
+
+    const nodeColorFn = inst2D.nodeColor.mock.calls[inst2D.nodeColor.mock.calls.length - 1][0] as (
+      n: VisualizerNode,
+    ) => string;
+    const linkColorFn = inst2D.linkColor.mock.calls[inst2D.linkColor.mock.calls.length - 1][0] as (
+      l: VisualizerLink,
+    ) => string;
+    const linkWidthFn = inst2D.linkWidth.mock.calls[inst2D.linkWidth.mock.calls.length - 1][0] as (
+      l: VisualizerLink,
+    ) => number;
+
+    expect(nodeColorFn(nodeA)).toMatch(/^#/);
+    expect(nodeColorFn(nodeC)).toContain('0.16');
+    expect(linkColorFn(linkE1)).toBe(LIGHT_THEME_TOKENS.linkHighlightColor);
+    expect(linkColorFn(linkE2)).toBe(LIGHT_THEME_TOKENS.linkDimColor);
+    expect(linkWidthFn(linkE1)).toBe(2.2);
+    expect(linkWidthFn(linkE2)).toBe(1);
+
+    // Leaving hover clears dimming; clicking nodeA locks selection until clearSelection()
+    onNodeHover(null);
+    const onNodeClick = inst2D.onNodeClick.mock.calls[0][0] as (n: VisualizerNode) => void;
+    onNodeClick(nodeA);
+    const afterClickLinkColor = inst2D.linkColor.mock.calls[inst2D.linkColor.mock.calls.length - 1][0] as (
+      l: VisualizerLink,
+    ) => string;
+    expect(afterClickLinkColor(linkE1)).toBe(LIGHT_THEME_TOKENS.linkHighlightColor);
+
+    viz.clearSelection();
+    const afterClearLinkColor = inst2D.linkColor.mock.calls[inst2D.linkColor.mock.calls.length - 1][0] as (
+      l: VisualizerLink,
+    ) => string;
+    expect(afterClearLinkColor(linkE1)).toBe(LIGHT_THEME_TOKENS.linkColor);
+
+    // Disabling degree sizing resets nodeVal to 1
+    viz.updateOptions({ nodeSizeByDegree: false });
+    const flatNodeValFn = inst2D.nodeVal.mock.calls[inst2D.nodeVal.mock.calls.length - 1][0] as (
+      n: VisualizerNode,
+    ) => number;
+    expect(flatNodeValFn(nodeA)).toBe(1);
+
+    viz.destroy();
+  });
+
+  it('observes live document data-theme changes in auto theme mode and cleans up watchers on destroy()', async () => {
+    currentDocTheme = 'light';
+    const viz = new CypherVisualizer(mockContainer, { mode: '2d', theme: 'auto' });
+    await flushMicrotasks();
+
+    const inst2D = created2DInstances[0];
+    expect(inst2D.backgroundColor).toHaveBeenLastCalledWith(LIGHT_THEME_TOKENS.background);
+    expect(mutationCallback).not.toBeNull();
+    expect(mediaListeners.size).toBe(1);
+
+    // Simulate user clicking Docusaurus dark-mode toggle
+    currentDocTheme = 'dark';
+    mutationCallback!();
+
+    expect(inst2D.backgroundColor).toHaveBeenLastCalledWith(DARK_THEME_TOKENS.background);
+
+    // Switching to an explicit theme immediately disconnects MutationObserver and matchMedia listener
+    viz.updateOptions({ theme: 'light' });
+    expect(mutationDisconnectSpy).toHaveBeenCalledTimes(1);
+    expect(mediaListeners.size).toBe(0);
+    expect(inst2D.backgroundColor).toHaveBeenLastCalledWith(LIGHT_THEME_TOKENS.background);
+
+    // Switching back to auto with no data-theme attribute responds live to matchMedia change events
+    currentDocTheme = null;
+    prefersDarkScheme = false;
+    viz.updateOptions({ theme: 'auto' });
+    expect(mediaListeners.size).toBe(1);
+    expect(inst2D.backgroundColor).toHaveBeenLastCalledWith(LIGHT_THEME_TOKENS.background);
+
+    prefersDarkScheme = true;
+    for (const listener of mediaListeners) {
+      listener();
+    }
+    expect(inst2D.backgroundColor).toHaveBeenLastCalledWith(DARK_THEME_TOKENS.background);
+
+    viz.destroy();
+    expect(mutationDisconnectSpy).toHaveBeenCalledTimes(2);
+    expect(mediaListeners.size).toBe(0);
+  });
+
+  it('mounts OverlayLabelLayer inside .scene-container before .float-tooltip-kap without z-index and preserves stylesheet positioning', () => {
+    const createMockEl = (className: string, inlinePos = '') => {
+      const children: Array<Record<string, unknown>> = [];
+      const el: Record<string, unknown> = {
+        className,
+        style: { position: inlinePos },
+        parentNode: null,
+        children,
+        get firstChild() {
+          return children[0] ?? null;
+        },
+        appendChild(child: Record<string, unknown>) {
+          child.parentNode = el;
+          children.push(child);
+          return child;
+        },
+        insertBefore(child: Record<string, unknown>, ref: Record<string, unknown> | null) {
+          child.parentNode = el;
+          const idx = ref ? children.indexOf(ref) : -1;
+          if (idx >= 0) {
+            children.splice(idx, 0, child);
+          } else {
+            children.push(child);
+          }
+          return child;
+        },
+        removeChild(child: Record<string, unknown>) {
+          const idx = children.indexOf(child);
+          if (idx >= 0) children.splice(idx, 1);
+          child.parentNode = null;
+          return child;
+        },
+        querySelector(selector: string): Record<string, unknown> | null {
+          const cls = selector.replace(/^\./, '');
+          for (const c of children) {
+            if (c.className === cls) return c;
+          }
+          return null;
+        },
+      };
+      return el;
+    };
+
+    // Case 1: 3D `.scene-container` with `.float-tooltip-kap` and stylesheet-positioned outer host
+    const outerHost = createMockEl('graph-wrapper', '');
+    computedPositions.set(outerHost, 'absolute'); // from stylesheet, inline style.position is ''
+
+    const sceneContainer = createMockEl('scene-container', 'relative');
+    computedPositions.set(sceneContainer, 'relative');
+    const navInfo = createMockEl('scene-nav-info');
+    const tooltipEl = createMockEl('float-tooltip-kap');
+    const webglCanvas = createMockEl('webgl-canvas');
+    (sceneContainer.appendChild as (c: Record<string, unknown>) => void)(navInfo);
+    (sceneContainer.appendChild as (c: Record<string, unknown>) => void)(tooltipEl);
+    (sceneContainer.appendChild as (c: Record<string, unknown>) => void)(webglCanvas);
+    (outerHost.appendChild as (c: Record<string, unknown>) => void)(sceneContainer);
+
+    const layer = new OverlayLabelLayer(outerHost as unknown as HTMLElement);
+    const sceneChildren = sceneContainer.children as Array<Record<string, unknown>>;
+    const overlayIdx = sceneChildren.findIndex(
+      (c) => (c.attributes as Record<string, string> | undefined)?.['data-grafio-overlay'] === 'true',
+    );
+    const tooltipIdx = sceneChildren.indexOf(tooltipEl);
+
+    expect(overlayIdx).toBeGreaterThanOrEqual(0);
+    expect(overlayIdx).toBeLessThan(tooltipIdx); // Overlay sits strictly before tooltip in DOM order
+    expect((sceneChildren[overlayIdx].style as Record<string, unknown>).zIndex).toBeUndefined();
+    expect((outerHost.style as Record<string, string>).position).toBe(''); // Outer host untouched
+
+    layer.destroy();
+    expect(sceneChildren.some((c) => (c.attributes as Record<string, string> | undefined)?.['data-grafio-overlay'] === 'true')).toBe(false);
+
+    // Case 2: Stylesheet `position: absolute` container without `.scene-container` is NOT overwritten
+    const absHost = createMockEl('abs-host', '');
+    computedPositions.set(absHost, 'absolute');
+    const absLayer = new OverlayLabelLayer(absHost as unknown as HTMLElement);
+    expect((absHost.style as Record<string, string>).position).toBe('');
+    absLayer.destroy();
+    expect((absHost.style as Record<string, string>).position).toBe('');
+
+    // Case 3: `position: static` container gets temporary `relative` and restores original inline value on destroy()
+    const staticHost = createMockEl('static-host', '');
+    computedPositions.set(staticHost, 'static');
+    const staticLayer = new OverlayLabelLayer(staticHost as unknown as HTMLElement);
+    expect((staticHost.style as Record<string, string>).position).toBe('relative');
+    staticLayer.destroy();
+    expect((staticHost.style as Record<string, string>).position).toBe('');
+  });
+
+  it('supports end-to-end 3D hover dimming (without linkWidth), overlay focus reveal, large-graph hover guard, and live DPR updates', async () => {
     const viz = new CypherVisualizer(mockContainer, {
       mode: '3d',
       theme: 'dark',
+      showNodeLabels: false,
+      showEdgeLabels: false,
+    });
+    await flushMicrotasks();
+
+    viz.render({
+      rows: [
+        {
+          a: { id: 'a', labels: ['Service'], properties: { name: 'Gateway' } },
+          b: { id: 'b', labels: ['Service'], properties: { name: 'Database' } },
+          r: { id: 'e1', sourceId: 'a', targetId: 'b', type: 'QUERIES', properties: {} },
+        },
+        {
+          c: { id: 'c', labels: ['Service'], properties: { name: 'Isolated' } },
+        },
+      ],
+    });
+
+    const inst3D = created3DInstances[0];
+    const passed = inst3D.graphData.mock.calls[0][0] as {
+      nodes: VisualizerNode[];
+      links: VisualizerLink[];
+    };
+    passed.nodes[0].x = -0.3;
+    passed.nodes[0].y = 0;
+    passed.nodes[0].z = 0;
+    passed.nodes[1].x = 0.35;
+    passed.nodes[1].y = 0;
+    passed.nodes[1].z = 0;
+    passed.nodes[2].x = 0.7;
+    passed.nodes[2].y = 0;
+    passed.nodes[2].z = 0;
+
+    // Initial tick with labels off and no focus draws nothing
+    runOneRafTick();
+    expect(overlayCanvasCtx.drawnTexts).toEqual([]);
+
+    // Hover node 'a' in 3D: dims 'c', highlights 'e1', never calls linkWidth, and reveals focused labels on overlay
+    const onNodeHover = inst3D.onNodeHover.mock.calls[0][0] as (n: VisualizerNode | null) => void;
+    onNodeHover(passed.nodes[0]);
+
+    const nodeColorFn = inst3D.nodeColor.mock.calls[inst3D.nodeColor.mock.calls.length - 1][0] as (
+      n: VisualizerNode,
+    ) => string;
+    const linkColorFn = inst3D.linkColor.mock.calls[inst3D.linkColor.mock.calls.length - 1][0] as (
+      l: VisualizerLink,
+    ) => string;
+    expect(nodeColorFn(passed.nodes[2])).toContain('0.16');
+    expect(linkColorFn(passed.links[0])).toBe(DARK_THEME_TOKENS.linkHighlightColor);
+    expect(inst3D.linkWidth).not.toHaveBeenCalled();
+
+    runOneRafTick();
+    expect(overlayCanvasCtx.drawnTexts).toEqual(['Gateway', 'Database', 'QUERIES']);
+
+    // Changing display scale (devicePixelRatio) triggers resize + redraw on the next RAF tick
+    const clearsBeforeDpr = overlayCanvasCtx.clearCount();
+    ((globalThis as Record<string, unknown>).window as Record<string, unknown>).devicePixelRatio = 1;
+    runOneRafTick();
+    expect(overlayCanvasCtx.clearCount()).toBe(clearsBeforeDpr + 1);
+
+    // On a large 3D graph (1,100 nodes), hovering skips full-scene 3D material updates while still updating overlay
+    viz.render(makeSyntheticResult(1100, 1400));
+    const largePassed = inst3D.graphData.mock.calls[1][0] as { nodes: VisualizerNode[] };
+    inst3D.nodeColor.mockClear();
+    inst3D.linkColor.mockClear();
+    onNodeHover(largePassed.nodes[0]);
+    expect(inst3D.nodeColor).not.toHaveBeenCalled();
+    expect(inst3D.linkColor).not.toHaveBeenCalled();
+
+    // Explicit click selection on a large 3D graph DOES apply 3D dimming
+    const onNodeClick = inst3D.onNodeClick.mock.calls[0][0] as (n: VisualizerNode) => void;
+    onNodeClick(largePassed.nodes[0]);
+    expect(inst3D.nodeColor).toHaveBeenCalledTimes(1);
+
+    viz.destroy();
+  });
+
+  it('emits onSelectionChange, exposes O(1) getStats(), and clears stale selection when focusOnHover is disabled', async () => {
+    const selectionEvents: Array<string | null> = [];
+    const viz = new CypherVisualizer(mockContainer, {
+      mode: '2d',
+      theme: 'light',
+      onSelectionChange: (node) => selectionEvents.push(node ? node.id : null),
+    });
+    await flushMicrotasks();
+
+    viz.render({
+      rows: [
+        {
+          a: { id: 'a', labels: ['Person'], properties: { name: 'Alice' } },
+          b: { id: 'b', labels: ['Person'], properties: { name: 'Bob' } },
+          r: { id: 'e1', sourceId: 'a', targetId: 'b', type: 'KNOWS', properties: {} },
+        },
+      ],
+    });
+
+    expect(viz.getStats()).toEqual({ nodes: 2, links: 1 });
+
+    const inst2D = created2DInstances[0];
+    const passed = inst2D.graphData.mock.calls[0][0] as { nodes: VisualizerNode[] };
+    const onNodeClick = inst2D.onNodeClick.mock.calls[0][0] as (n: VisualizerNode) => void;
+    const onBgClick = inst2D.onBackgroundClick.mock.calls[0][0] as () => void;
+
+    // Click selects 'a', clicking background clears
+    onNodeClick(passed.nodes[0]);
+    onBgClick();
+    // Click selects 'a' again, then disabling focusOnHover clears selection so re-enabling does not resurrect it
+    onNodeClick(passed.nodes[0]);
+    viz.updateOptions({ focusOnHover: false });
+    viz.updateOptions({ focusOnHover: true });
+
+    expect(selectionEvents).toEqual(['a', null, 'a', null]);
+
+    // After re-enabling focusOnHover, node 'b' is NOT dimmed (no stale selection resurrected)
+    const nodeColorFn = inst2D.nodeColor.mock.calls[inst2D.nodeColor.mock.calls.length - 1][0] as (
+      n: VisualizerNode,
+    ) => string;
+    expect(nodeColorFn(passed.nodes[1])).toMatch(/^#/);
+
+    viz.destroy();
+  });
+
+  it('renders 3D labels on the projected 2D overlay canvas, skips idle frames, and redraws on camera move or node drag', async () => {
+    const viz = new CypherVisualizer(mockContainer, {
+      mode: '3d',
+      theme: 'dark',
+      showNodeLabels: true,
       showEdgeLabels: true,
     });
     await flushMicrotasks();
 
-    // 900 nodes + 1,600 links => effectiveVolume = Math.max(900, 960) = 960 (medium tier, maxEdgeSpriteLabels3D = 80)
-    const mediumData = makeMediumResult(900, 1600);
-    viz.render(mediumData);
+    viz.render({
+      rows: [
+        {
+          a: { id: 'a', labels: ['Service'], properties: { name: 'Gateway' } },
+          b: { id: 'b', labels: ['Service'], properties: { name: 'Database' } },
+          r: { id: 'e1', sourceId: 'a', targetId: 'b', type: 'QUERIES', properties: {} },
+        },
+      ],
+    });
 
     const inst3D = created3DInstances[0];
-    const linkObjCalls = inst3D.linkThreeObject.mock.calls;
-    const linkThreeObjFn = linkObjCalls[linkObjCalls.length - 1][0] as (
-      link: VisualizerLink,
-    ) => unknown;
-    const passedGraph = inst3D.graphData.mock.calls[0][0] as { links: VisualizerLink[] };
+    const passed = inst3D.graphData.mock.calls[0][0] as {
+      nodes: VisualizerNode[];
+      links: VisualizerLink[];
+    };
+    passed.nodes[0].x = -0.3;
+    passed.nodes[0].y = 0;
+    passed.nodes[0].z = 0;
+    passed.nodes[1].x = 0.4;
+    passed.nodes[1].y = 0;
+    passed.nodes[1].z = 0;
 
-    spriteTextCreations = 0;
-    let nonFalseCount = 0;
-    for (const link of passedGraph.links) {
-      if (linkThreeObjFn(link) !== false) {
-        nonFalseCount++;
-      }
-    }
+    // First RAF frame renders projected labels to the 2D overlay canvas
+    runOneRafTick();
+    expect(overlayCanvasCtx.clearCount()).toBe(1);
+    expect(overlayCanvasCtx.drawnTexts).toContain('Gateway');
+    expect(overlayCanvasCtx.drawnTexts).toContain('Database');
+    expect(overlayCanvasCtx.drawnTexts).toContain('QUERIES');
 
-    expect(passedGraph.links).toHaveLength(1600);
-    expect(nonFalseCount).toBe(80);
-    expect(spriteTextCreations).toBe(80);
+    // Second RAF frame with stationary camera & clean dirty flag skips redraw completely
+    runOneRafTick();
+    expect(overlayCanvasCtx.clearCount()).toBe(1);
 
-    // Verify linkPositionUpdate uses link.__curve.getPoint(0.5) when present
-    const posUpdateCalls = inst3D.linkPositionUpdate.mock.calls;
-    const posUpdateFn = posUpdateCalls[posUpdateCalls.length - 1][0] as (
-      sprite: MockSpriteText,
-      coords: { start: { x: number; y: number; z: number }; end: { x: number; y: number; z: number } },
-      link?: { __curve?: { getPoint(t: number): { x: number; y: number; z: number } } },
-    ) => void;
+    // Moving the 3D camera triggers a redraw on the next RAF tick
+    inst3D.mockCamera.position.x = 25;
+    runOneRafTick();
+    expect(overlayCanvasCtx.clearCount()).toBe(2);
 
-    const sprite = new MockSpriteText('CALLS');
-    posUpdateFn(
-      sprite,
-      { start: { x: 0, y: 0, z: 0 }, end: { x: 10, y: 0, z: 0 } },
-      { __curve: { getPoint: (t: number) => ({ x: 5 * t * 2, y: 4.5, z: -2 }) } },
-    );
-    expect(sprite.position).toEqual({ x: 5, y: 4.5, z: -2 });
+    // Dragging a node while camera is stationary also marks the overlay dirty
+    const onNodeDrag = inst3D.onNodeDrag.mock.calls[0][0] as (n: VisualizerNode) => void;
+    onNodeDrag(passed.nodes[0]);
+    runOneRafTick();
+    expect(overlayCanvasCtx.clearCount()).toBe(3);
 
     viz.destroy();
+    expect(cancelRafSpy).toHaveBeenCalled();
+    expect(appendedChildren).toHaveLength(0);
   });
 
   it('ignores undefined scalar option overrides and culls viewport before applying zoomed-out hub cap in 2D', async () => {
@@ -829,11 +1407,9 @@ describe('@grafio/visualizer CypherVisualizer lifecycle & options', () => {
     });
     await flushMicrotasks();
 
-    // Explicit undefined in updateOptions must not turn labelZoomThreshold into undefined/NaN
     viz.updateOptions({ labelZoomThreshold: undefined });
 
     const inst2D = created2DInstances[0];
-    // Create 20 nodes: hubRank 0..15 sit offscreen at x = -5000, while nodes 16..19 sit inside viewport [0..800, 0..600]
     const rows: Array<Record<string, unknown>> = [];
     for (let i = 0; i < 20; i++) {
       rows.push({
@@ -869,6 +1445,7 @@ describe('@grafio/visualizer CypherVisualizer lifecycle & options', () => {
       save: jest.fn(),
       restore: jest.fn(),
       beginPath: jest.fn(),
+      arc: jest.fn(),
       moveTo: jest.fn(),
       lineTo: jest.fn(),
       quadraticCurveTo: jest.fn(),
@@ -881,10 +1458,7 @@ describe('@grafio/visualizer CypherVisualizer lifecycle & options', () => {
       }),
     } as unknown as CanvasRenderingContext2D;
 
-    // globalScale 0.4 < default labelZoomThreshold 0.65 (zoomed out)
     postRenderFn(mockCtx, 0.4);
-
-    // Even though top 16 global hubs are offscreen, the 4 local visible hubs MUST still be labeled
     expect(drawnTexts).toEqual(['Item_16', 'Item_17', 'Item_18', 'Item_19']);
 
     viz.destroy();

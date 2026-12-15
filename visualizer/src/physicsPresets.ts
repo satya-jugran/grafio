@@ -20,8 +20,8 @@ export interface PhysicsPreset {
   autoSuppressEdgeLabels: boolean;
   autoSuppressArrows: boolean;
   maxHubLabelsZoomedOut: number;
-  maxSpriteLabels3D: number;
-  maxEdgeSpriteLabels3D: number;
+  maxOverlayLabels3D: number;
+  maxOverlayEdgeLabels3D: number;
 }
 
 /**
@@ -75,8 +75,8 @@ export function computePhysicsPreset(
       autoSuppressEdgeLabels: false,
       autoSuppressArrows: false,
       maxHubLabelsZoomedOut: 16,
-      maxSpriteLabels3D: 250,
-      maxEdgeSpriteLabels3D: 150,
+      maxOverlayLabels3D: 180,
+      maxOverlayEdgeLabels3D: 80,
     };
   }
 
@@ -99,8 +99,8 @@ export function computePhysicsPreset(
       autoSuppressEdgeLabels: performanceMode === 'fast',
       autoSuppressArrows: false,
       maxHubLabelsZoomedOut: 18,
-      maxSpriteLabels3D: 200,
-      maxEdgeSpriteLabels3D: 80,
+      maxOverlayLabels3D: 120,
+      maxOverlayEdgeLabels3D: 50,
     };
   }
 
@@ -122,7 +122,7 @@ export function computePhysicsPreset(
     autoSuppressEdgeLabels: performanceMode !== 'quality',
     autoSuppressArrows: performanceMode === 'fast',
     maxHubLabelsZoomedOut: 20,
-    maxSpriteLabels3D: 120,
-    maxEdgeSpriteLabels3D: 40,
+    maxOverlayLabels3D: 80,
+    maxOverlayEdgeLabels3D: 30,
   };
 }

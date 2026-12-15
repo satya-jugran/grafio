@@ -9,8 +9,3 @@ declare module '3d-force-graph' {
   const factory: unknown;
   export default factory;
 }
-
-declare module 'three-spritetext' {
-  const ctor: unknown;
-  export default ctor;
-}

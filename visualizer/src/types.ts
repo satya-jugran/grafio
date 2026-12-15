@@ -99,6 +99,12 @@ export interface VisualizerOptions {
   performanceMode?: VisualizerPerformanceMode;
   onNodeClick?: (node: VisualizerNode) => void;
   onLinkClick?: (link: VisualizerLink) => void;
+  onSelectionChange?: (node: VisualizerNode | null) => void;
+}
+
+export interface VisualizerStats {
+  nodes: number;
+  links: number;
 }
 
 export interface ResolvedVisualizerOptions {
@@ -119,4 +125,5 @@ export interface ResolvedVisualizerOptions {
   performanceMode: VisualizerPerformanceMode;
   onNodeClick?: (node: VisualizerNode) => void;
   onLinkClick?: (link: VisualizerLink) => void;
+  onSelectionChange?: (node: VisualizerNode | null) => void;
 }
